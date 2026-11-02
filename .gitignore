@@ -1,0 +1,11 @@
+# Personal, copyrighted study material — never commit or publish
+data/messer-core1.js
+img/messer/
+
+# Local tooling / OS noise
+.claude/
+desktop.ini
+Thumbs.db
+.DS_Store
+*.json.bak
+pbq-progress-*.json

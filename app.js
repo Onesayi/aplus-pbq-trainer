@@ -1,0 +1,808 @@
+/* PBQ Trainer — engine.
+   Question data lives in data/*.js, which push objects onto window.PBQ_BANK.
+   See README.md for the question schema. No build step, no dependencies. */
+(() => {
+'use strict';
+
+const DOMAINS = { 1: 'Mobile Devices', 2: 'Networking', 3: 'Hardware', 4: 'Virtualization & Cloud', 5: 'HW & Network Troubleshooting' };
+const TYPES = { match: 'Drag & drop', order: 'Ordering', categorize: 'Categorize', fill: 'Fill-in / select', config: 'Config sim', cli: 'Command line' };
+const STORE_KEY = 'pbq-trainer-core1-v1';
+const BOX_DAYS = [0, 1, 3, 7, 16, 35];   // Leitner box -> days until next review
+const DAY = 864e5;
+const EXAM_SIZE = 5;
+const EXAM_MIN_PER_Q = 4;
+
+const $app = document.getElementById('app');
+const $mid = document.getElementById('topbar-mid');
+
+// ---------- helpers ----------
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const shuffle = arr => { const a = arr.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const fmtPct = p => Math.round(p * 100) + '%';
+const grade = p => p >= 0.85 ? 'good' : p >= 0.6 ? 'mid' : 'poor';
+const normText = s => String(s ?? '').toLowerCase().replace(/[^a-z0-9.]+/g, ' ').trim();
+const normNums = s => (String(s ?? '').match(/\d+/g) || []).map(Number).sort((x, y) => x - y).join(',');
+const normMac = s => String(s ?? '').toLowerCase().replace(/[^0-9a-f]/g, '');
+const normCmd = s => String(s ?? '').toLowerCase().replace(/\s+/g, ' ').trim();
+
+function toast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg; t.classList.add('show');
+  clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), 2200);
+}
+
+// ---------- storage ----------
+function loadStore() {
+  try { return JSON.parse(localStorage.getItem(STORE_KEY)) || {}; } catch { return {}; }
+}
+const store = Object.assign({ stats: {}, exams: [], settings: {} }, loadStore());
+function save() { try { localStorage.setItem(STORE_KEY, JSON.stringify(store)); } catch { /* private mode etc. */ } }
+
+function record(q, p) {
+  const st = store.stats[q.id] || (store.stats[q.id] = { attempts: 0, best: 0, last: 0, box: 0, due: 0 });
+  st.attempts++; st.last = p; st.best = Math.max(st.best, p); st.at = Date.now();
+  if (p >= 1) st.box = Math.min(st.box + 1, 5);
+  else if (p < 0.7) st.box = 1;
+  else st.box = Math.max(1, st.box);
+  st.due = p < 0.7 ? Date.now() : Date.now() + BOX_DAYS[st.box] * DAY;
+  save();
+}
+
+// ---------- bank ----------
+const tokObj = t => typeof t === 'string' ? { id: t, label: t } : { ...t, id: t.id ?? t.label, label: t.label ?? t.id };
+function eachField(q, fn) { q.sections.forEach(s => s.fields.forEach(fn)); }
+
+function normalize(q) {
+  if (q.type === 'match') {
+    if (!q.pools) q.pools = { main: { label: q.poolLabel || 'Options', tokens: q.tokens } };
+    for (const k in q.pools) q.pools[k].tokens = q.pools[k].tokens.map(tokObj);
+    const first = Object.keys(q.pools)[0];
+    q.slots.forEach(s => {
+      if (!s.drops) s.drops = [{ pool: first, answer: s.answer }];
+      s.drops.forEach(d => { d.answer = [].concat(d.answer); });
+    });
+  }
+  if (q.type === 'order' || q.type === 'categorize') q.items = q.items.map(tokObj);
+  return q;
+}
+const BANK = (window.PBQ_BANK || []).map(normalize);
+const byId = Object.fromEntries(BANK.map(q => [q.id, q]));
+const HAS_MESSER = BANK.some(q => q.source === 'messer');   // optional local-only pack, not in the repo
+
+// ---------- attempts ----------
+function newAttempt(q) {
+  const a = { qid: q.id, checked: false, recorded: false, dirty: false, score: null };
+  switch (q.type) {
+    case 'match':
+      a.ans = q.slots.map(s => s.drops.map(() => null));
+      a.slotOrder = q.fixedSlots ? q.slots.map((_, i) => i) : shuffle(q.slots.map((_, i) => i));
+      a.tokOrder = {};
+      for (const k in q.pools) {
+        const ids = q.pools[k].tokens.map(t => t.id);
+        a.tokOrder[k] = q.fixedTokens ? ids : shuffle(ids);
+      }
+      break;
+    case 'order': {
+      const ids = q.items.map(t => t.id);
+      let s; do { s = shuffle(ids); } while (ids.length > 1 && s.every((x, i) => x === ids[i]));
+      a.ans = s;
+      break;
+    }
+    case 'categorize':
+      a.ans = {}; a.itemOrder = shuffle(q.items.map(t => t.id));
+      break;
+    case 'fill':
+      a.ans = q.blanks.map(() => '');
+      break;
+    case 'config':
+      a.ans = {}; a.tab = 0;
+      eachField(q, f => { a.ans[f.id] = f.default ?? (f.kind === 'toggle' ? false : ''); });
+      break;
+    case 'cli':
+      a.ans = q.questions.map(() => '');
+      a.term = [q.banner || 'Microsoft Windows [Version 10.0.26100.2314]\n(c) Microsoft Corporation. All rights reserved.\n'];
+      a.hist = []; a.histPos = 0;
+      break;
+  }
+  return a;
+}
+
+const matchOk = (q, a, si, di) => q.slots[si].drops[di].answer.includes(a.ans[si][di]);
+function fillOk(b, v) {
+  const n = b.nums ? normNums : normText;
+  return n(v) !== '' && [].concat(b.accept).some(x => n(x) === n(v));
+}
+function fieldOk(f, v, all) {
+  if (typeof f.check === 'function') return !!f.check(v, all);
+  const n = f.kind === 'toggle' ? String : f.norm === 'mac' ? normMac : f.norm === 'nums' ? normNums : normText;
+  return [].concat(f.answer).some(x => n(x) === n(v));
+}
+const cliOk = (x, v) => v !== '' && String(x.answer) === String(v);
+
+function score(q, a) {
+  const marks = [];
+  switch (q.type) {
+    case 'match': q.slots.forEach((s, si) => s.drops.forEach((_, di) => marks.push(matchOk(q, a, si, di)))); break;
+    case 'order': q.items.forEach((t, i) => marks.push(a.ans[i] === t.id)); break;
+    case 'categorize': q.items.forEach(t => marks.push(a.ans[t.id] === t.bucket)); break;
+    case 'fill': q.blanks.forEach((b, i) => marks.push(fillOk(b, a.ans[i]))); break;
+    case 'config': eachField(q, f => marks.push(fieldOk(f, a.ans[f.id], a.ans))); break;
+    case 'cli': q.questions.forEach((x, i) => marks.push(cliOk(x, a.ans[i]))); break;
+  }
+  const earned = marks.filter(Boolean).length;
+  return { earned, total: marks.length, p: marks.length ? earned / marks.length : 0 };
+}
+
+function revealAnswers(q, a) {
+  switch (q.type) {
+    case 'match': q.slots.forEach((s, si) => s.drops.forEach((d, di) => { a.ans[si][di] = d.answer[0]; })); break;
+    case 'order': a.ans = q.items.map(t => t.id); break;
+    case 'categorize': q.items.forEach(t => { a.ans[t.id] = t.bucket; }); break;
+    case 'fill': q.blanks.forEach((b, i) => { a.ans[i] = b.show ?? [].concat(b.accept)[0]; }); break;
+    case 'config': eachField(q, f => { a.ans[f.id] = f.solution ?? [].concat(f.answer)[0]; }); break;
+    case 'cli': q.questions.forEach((x, i) => { a.ans[i] = String(x.answer); }); break;
+  }
+}
+
+// ---------- session state ----------
+let route = 'home';
+let session = null;   // { mode: 'practice'|'exam', ids, idx, attempts, flags, endsAt, submitted }
+let sel = null;       // click-to-place selection { el, tok, src }
+const filters = Object.assign({ source: '', domain: '', type: '', status: '', text: '' }, store.settings.filters);
+
+function cur() {
+  if (!session || route !== 'q') return null;
+  const q = byId[session.ids[session.idx]];
+  const a = session.attempts[q.id] || (session.attempts[q.id] = newAttempt(q));
+  return { q, a };
+}
+function isLocked() {
+  const c = cur();
+  return !c || c.a.checked || (session.mode === 'exam' && session.submitted);
+}
+
+function weight(q) {
+  const s = store.stats[q.id];
+  if (!s) return 3;
+  let w = s.box <= 1 ? 4 : s.box === 2 ? 2.5 : s.box === 3 ? 1.5 : 1;
+  if (s.due <= Date.now()) w *= 1.5;
+  return w;
+}
+function pickWeighted(n, pool) {
+  const out = []; const cand = pool.slice(); const perDomain = {};
+  while (out.length < n && cand.length) {
+    const ws = cand.map(q => weight(q) / (1 + 1.5 * (perDomain[q.domain] || 0)));
+    let r = Math.random() * ws.reduce((x, y) => x + y, 0), i = 0;
+    while ((r -= ws[i]) > 0 && i < cand.length - 1) i++;
+    const q = cand.splice(i, 1)[0];
+    perDomain[q.domain] = (perDomain[q.domain] || 0) + 1;
+    out.push(q.id);
+  }
+  return out;
+}
+const dueList = () => BANK.filter(q => { const s = store.stats[q.id]; return s && s.due <= Date.now() && s.box < 5; })
+  .sort((x, y) => store.stats[x.id].due - store.stats[y.id].due);
+
+function startPractice(ids, idx = 0) {
+  if (!ids.length) { toast('No questions match.'); return; }
+  session = { mode: 'practice', ids, idx, attempts: {}, flags: {} };
+  route = 'q'; render(); scrollTo(0, 0);
+}
+function startExam() {
+  const ids = pickWeighted(EXAM_SIZE, BANK);
+  session = { mode: 'exam', ids, idx: 0, attempts: {}, flags: {}, endsAt: Date.now() + ids.length * EXAM_MIN_PER_Q * 60000, submitted: false };
+  route = 'q'; render(); scrollTo(0, 0);
+}
+function submitExam(auto) {
+  if (!session || session.submitted) return;
+  if (!auto) {
+    const blank = session.ids.filter(id => !session.attempts[id]?.dirty).length;
+    const msg = blank ? `${blank} PBQ(s) are untouched. Submit anyway?` : 'Submit the exam and see your score?';
+    if (!confirm(msg)) return;
+  }
+  let sum = 0;
+  session.ids.forEach(id => {
+    const q = byId[id];
+    const a = session.attempts[id] || (session.attempts[id] = newAttempt(q));
+    a.score = score(q, a); a.checked = true; a.recorded = true;
+    record(q, a.score.p); sum += a.score.p;
+  });
+  session.submitted = true;
+  store.exams.push({ at: Date.now(), n: session.ids.length, p: sum / session.ids.length, ids: session.ids });
+  store.exams = store.exams.slice(-30); save();
+  route = 'results'; render(); scrollTo(0, 0);
+  if (auto) toast("Time's up — exam submitted.");
+}
+
+// ---------- rendering: shell ----------
+function render() {
+  sel = null;
+  if (route === 'home') renderHome();
+  else if (route === 'q') renderQuestion();
+  else if (route === 'results') renderResults();
+  renderTopbar();
+}
+
+function renderTopbar() {
+  if (route === 'q' && session) {
+    const label = session.mode === 'exam' ? (session.submitted ? 'Exam review' : 'Exam simulation') : 'Practice';
+    let h = `<span class="muted small">${label} · ${session.idx + 1} / ${session.ids.length}</span>`;
+    if (session.mode === 'exam' && !session.submitted) h += `<span class="timer" id="timer"></span>`;
+    $mid.innerHTML = h; tick();
+  } else $mid.innerHTML = '';
+}
+
+function tick() {
+  const t = document.getElementById('timer');
+  if (!t || !session || session.mode !== 'exam' || session.submitted) return;
+  const left = Math.max(0, session.endsAt - Date.now());
+  const m = Math.floor(left / 60000), s = Math.floor(left / 1000) % 60;
+  t.textContent = `⏱ ${m}:${String(s).padStart(2, '0')}`;
+  t.classList.toggle('low', left < 120000);
+  if (left <= 0) submitExam(true);
+}
+setInterval(tick, 1000);
+
+// ---------- rendering: home ----------
+function statusOf(q) {
+  const s = store.stats[q.id];
+  if (!s) return 'new';
+  if (s.box >= 3) return 'mastered';
+  if (s.due <= Date.now()) return 'due';
+  if (s.last < 0.7) return 'weak';
+  return 'learning';
+}
+function filteredBank() {
+  const t = filters.text.toLowerCase();
+  return BANK.filter(q =>
+    (!filters.source || q.source === filters.source) &&
+    (!filters.domain || String(q.domain) === filters.domain) &&
+    (!filters.type || q.type === filters.type) &&
+    (!filters.status || statusOf(q) === filters.status ||
+      (filters.status === 'weak' && store.stats[q.id]?.last < 0.7)) &&
+    (!t || (q.title + ' ' + (q.ref || '') + ' ' + (q.objective || '')).toLowerCase().includes(t)));
+}
+
+function renderHome() {
+  const attempted = BANK.filter(q => store.stats[q.id]);
+  const mastered = BANK.filter(q => (store.stats[q.id]?.box || 0) >= 3).length;
+  const due = dueList();
+  const avg = attempted.length ? attempted.reduce((x, q) => x + store.stats[q.id].last, 0) / attempted.length : 0;
+  const lastExams = store.exams.slice(-5).reverse();
+
+  const bars = Object.entries(DOMAINS).map(([d, name]) => {
+    const qs = BANK.filter(q => String(q.domain) === d);
+    const p = qs.length ? qs.reduce((x, q) => x + (store.stats[q.id]?.last || 0), 0) / qs.length : 0;
+    const seen = qs.filter(q => store.stats[q.id]).length;
+    return `<div class="dbar"><span>${d}.0 ${esc(name)}</span><div class="track" title="${seen}/${qs.length} attempted"><div class="fill" style="width:${p * 100}%"></div></div><b class="small">${fmtPct(p)}</b></div>`;
+  }).join('');
+
+  const list = filteredBank();
+  const rows = list.map((q, i) => {
+    const s = store.stats[q.id];
+    const chip = s ? `<span class="score-chip ${grade(s.last)}">${fmtPct(s.last)}</span>` : '<span class="muted small">—</span>';
+    const dots = s ? `<span class="box-dots" title="Spaced-repetition box ${s.box}/5">${'●'.repeat(s.box)}<span class="off">${'●'.repeat(5 - s.box)}</span></span>` : '';
+    return `<tr class="q-row" data-act="open" data-i="${i}">
+      <td><b>${esc(q.title)}</b><div class="small muted">${esc(q.ref || '')}${q.ref ? ' · ' : ''}Obj ${esc(q.objective)}</div></td>
+      <td><span class="pill ${q.source}">${q.source === 'messer' ? 'Messer' : 'Original'}</span></td>
+      <td class="hide-sm small">${q.domain}.0 ${esc(DOMAINS[q.domain])}</td>
+      <td class="hide-sm small">${esc(TYPES[q.type])}</td>
+      <td>${chip}</td><td class="hide-sm">${dots}</td></tr>`;
+  }).join('');
+
+  const opt = (v, label, curv) => `<option value="${esc(v)}" ${curv === v ? 'selected' : ''}>${esc(label)}</option>`;
+  $app.innerHTML = `
+  <section class="hero">
+    <div class="card">
+      <h1 style="font-size:24px">A+ Core 1 PBQ Trainer</h1>
+      <p class="muted" style="margin:0">${BANK.length} performance-based questions${HAS_MESSER ? ` — ${BANK.filter(q => q.source === 'messer').length} from your Professor Messer practice exams, ${BANK.filter(q => q.source === 'original').length} original` : ''} — drag-and-drop, ordering, categorizing, fill-in, router/BIOS config sims, and a command prompt.</p>
+      <div class="stats">
+        <div class="stat"><b>${attempted.length}/${BANK.length}</b><span>Attempted</span></div>
+        <div class="stat"><b>${mastered}</b><span>Mastered (box 3+)</span></div>
+        <div class="stat"><b>${fmtPct(avg)}</b><span>Avg latest score</span></div>
+        <div class="stat"><b>${due.length}</b><span>Due for review</span></div>
+      </div>
+      <div class="modes">
+        <button class="mode primary" data-act="exam"><h3>Exam simulation</h3><p>${EXAM_SIZE} PBQs, ${EXAM_SIZE * EXAM_MIN_PER_Q}-min timer, flag &amp; skip, scored at the end with partial credit.</p></button>
+        <button class="mode" data-act="smart"><h3>Smart practice</h3><p>10 PBQs weighted to new, weak and due items. Instant per-item feedback.</p></button>
+        <button class="mode" data-act="due" ${due.length ? '' : 'disabled style="opacity:.5"'}><h3>Review due (${due.length})</h3><p>Spaced repetition: missed items come back sooner, mastered ones later.</p></button>
+      </div>
+    </div>
+    <div class="card">
+      <h3>Mastery by exam domain</h3>
+      <div class="domain-bars">${bars}</div>
+      ${lastExams.length ? `<h3 style="margin-top:16px">Recent exam sims</h3><div class="row">${lastExams.map(e => `<span class="pill" title="${new Date(e.at).toLocaleString()}"><span class="score-chip ${grade(e.p)}">${fmtPct(e.p)}</span> · ${new Date(e.at).toLocaleDateString()}</span>`).join('')}</div>` : ''}
+      <details style="margin-top:14px"><summary><b>PBQ exam-day tactics</b></summary>
+        <ul class="tips" style="margin-top:8px">
+          <li>PBQs come first. Read each one; if it's long, <b>flag it and skip</b> — answer the multiple choice, then return. Simulations can be revisited.</li>
+          <li><b>Partial credit is awarded</b>, so fill every box even when unsure. Never leave a slot empty.</li>
+          <li>Check for “not all options will be used” — distractors are normal.</li>
+          <li>Use the <b>Reset</b> button if a sim gets messy, but budget time: ~4–5 min per PBQ max.</li>
+          <li>PBQs test the same objectives as MCQs. Knowing the objectives cold beats memorising formats.</li>
+        </ul>
+      </details>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="filters">
+      <h3 style="margin:0 8px 0 0">Question bank</h3>
+      ${HAS_MESSER ? `<select data-filter="source">${opt('', 'All sources', filters.source)}${opt('messer', 'Professor Messer', filters.source)}${opt('original', 'Original', filters.source)}</select>` : ''}
+      <select data-filter="domain">${opt('', 'All domains', filters.domain)}${Object.entries(DOMAINS).map(([d, n]) => opt(d, `${d}.0 ${n}`, filters.domain)).join('')}</select>
+      <select data-filter="type">${opt('', 'All types', filters.type)}${Object.entries(TYPES).map(([k, n]) => opt(k, n, filters.type)).join('')}</select>
+      <select data-filter="status">${opt('', 'Any status', filters.status)}${opt('new', 'New', filters.status)}${opt('weak', 'Weak (<70%)', filters.status)}${opt('due', 'Due', filters.status)}${opt('mastered', 'Mastered', filters.status)}</select>
+      <input data-filter="text" placeholder="Search…" value="${esc(filters.text)}" style="min-width:140px">
+      <span class="spacer"></span>
+      <button class="btn primary" data-act="practice-all" ${list.length ? '' : 'disabled'}>Practice these (${list.length})</button>
+    </div>
+    <div style="overflow-x:auto"><table class="bank">
+      <thead><tr><th>Question</th><th>Source</th><th class="hide-sm">Domain</th><th class="hide-sm">Type</th><th>Last</th><th class="hide-sm">Box</th></tr></thead>
+      <tbody>${rows || '<tr><td colspan="6" class="muted">No questions match these filters.</td></tr>'}</tbody>
+    </table></div>
+    <div class="row" style="margin-top:14px">
+      <span class="muted small">Progress is saved in this browser.</span><span class="spacer"></span>
+      <button class="btn ghost" data-act="export">Export progress</button>
+      <button class="btn ghost" data-act="import">Import</button>
+      <button class="btn ghost" data-act="wipe">Reset progress</button>
+      <input type="file" id="import-file" accept="application/json" hidden>
+    </div>
+  </section>`;
+}
+
+// ---------- rendering: question ----------
+function pills(q) {
+  return `<span class="pill ${q.source}">${q.source === 'messer' ? 'Messer ' + esc(q.ref || '') : 'Original'}</span>
+    <span class="pill">${q.domain}.0 ${esc(DOMAINS[q.domain])}</span>
+    <span class="pill">Obj ${esc(q.objective)}</span>
+    <span class="pill">${esc(TYPES[q.type])}</span>`;
+}
+
+function renderQuestion() {
+  const { q, a } = cur();
+  const exam = session.mode === 'exam';
+  const locked = isLocked();
+  const fb = a.checked;
+  const first = session.idx === 0, last = session.idx === session.ids.length - 1;
+
+  const nav = exam ? `<div class="exam-nav">${session.ids.map((id, i) =>
+    `<button data-act="goto" data-i="${i}" class="${i === session.idx ? 'cur' : ''} ${session.attempts[id]?.dirty ? 'done' : ''} ${session.flags[id] ? 'flag' : ''}" title="PBQ ${i + 1}">${i + 1}</button>`).join('')}</div>` : '';
+
+  let banner = '';
+  if (fb && a.score) {
+    const g = grade(a.score.p);
+    banner = `<div class="result-banner ${g}">${a.revealed ? 'Answer revealed' : g === 'good' ? 'Nice work' : g === 'mid' ? 'Partial credit' : 'Needs work'} — ${a.score.earned} / ${a.score.total} correct (${fmtPct(a.score.p)})</div>`;
+  }
+
+  let actions;
+  if (exam && !session.submitted) {
+    actions = `<button class="btn" data-act="prev" ${first ? 'disabled' : ''}>← Prev</button>
+      <button class="btn ${session.flags[q.id] ? 'on' : ''}" data-act="flag">⚑ ${session.flags[q.id] ? 'Flagged' : 'Flag for review'}</button>
+      <button class="btn" data-act="reset">Reset</button><span class="spacer"></span>
+      ${last ? '' : '<button class="btn" data-act="next">Next →</button>'}
+      <button class="btn primary" data-act="submit">Submit exam</button>`;
+  } else if (exam) {
+    actions = `<button class="btn" data-act="prev" ${first ? 'disabled' : ''}>← Prev</button>
+      <button class="btn" data-act="results">Back to results</button><span class="spacer"></span>
+      <button class="btn" data-act="next" ${last ? 'disabled' : ''}>Next →</button>`;
+  } else {
+    actions = `<button class="btn" data-act="prev" ${first ? 'disabled' : ''}>← Prev</button>
+      ${fb ? '<button class="btn primary" data-act="retry">Try again</button>' : '<button class="btn primary" data-act="check">Check answer</button>'}
+      ${fb ? '' : '<button class="btn" data-act="reset">Reset</button><button class="btn ghost" data-act="reveal">Show answer</button>'}
+      <span class="spacer"></span>
+      <button class="btn" data-act="next" ${last ? 'disabled' : ''}>Next →</button>
+      <button class="btn ghost" data-act="home">End session</button>`;
+  }
+
+  $app.innerHTML = `
+  <div class="qwrap ${locked ? 'locked' : ''}">
+    ${nav}
+    <div class="qhead"><h2>${esc(q.title)}</h2>${pills(q)}</div>
+    <div class="prompt">${q.prompt}</div>
+    ${q.exhibit ? `<div class="exhibit">${q.exhibitTitle ? `<div class="exhibit-title">${esc(q.exhibitTitle)}</div>` : ''}${q.exhibit}</div>` : ''}
+    ${q.image ? `<div class="exhibit"><img class="banner-img" src="${esc(q.image)}" alt="Exhibit"></div>` : ''}
+    ${banner}
+    <div id="qbody">${renderBody(q, a, locked, fb)}</div>
+    ${fb ? explainBlock(q) : ''}
+    <div class="actions">${actions}</div>
+  </div>`;
+  if (q.type === 'cli') scrollTerm();
+}
+
+function renderBodyOnly() {
+  const { q, a } = cur();
+  document.getElementById('qbody').innerHTML = renderBody(q, a, isLocked(), a.checked);
+  if (q.type === 'cli') scrollTerm();
+}
+
+function renderBody(q, a, locked, fb) {
+  switch (q.type) {
+    case 'match': return bodyMatch(q, a, fb);
+    case 'order': return bodyOrder(q, a, locked, fb);
+    case 'categorize': return bodyCategorize(q, a, fb);
+    case 'fill': return bodyFill(q, a, locked, fb);
+    case 'config': return bodyConfig(q, a, locked, fb);
+    case 'cli': return bodyCli(q, a, locked, fb);
+  }
+  return '';
+}
+
+function explainBlock(q) {
+  const src = q.source === 'messer'
+    ? `Source: Professor Messer 220-1201 Core 1 Practice Exams v1.12 — ${esc(q.ref)}${q.page ? `, answer page ${q.page}` : ''}.${q.video ? ` Video: <a href="${esc(q.video)}" target="_blank" rel="noopener">${esc(q.video)}</a>` : ''}`
+    : `Original question written for this trainer, mapped to 220-1201 objective ${esc(q.objective)}.`;
+  return `<div class="explain">${q.explain ? `<h4>Why</h4><div>${q.explain}</div>` : ''}<div class="source" style="margin-top:8px">${src}</div></div>`;
+}
+
+const fixLine = txt => `<div class="fix">✓ Correct: ${esc(txt)}</div>`;
+const whyLine = txt => txt ? `<div class="why">${esc(txt)}</div>` : '';
+
+// match
+function tokHtml(q, pool, id, src) {
+  const t = q.pools[pool].tokens.find(x => x.id === id);
+  if (!t) return '';
+  return `<div class="tok ${t.img ? 'has-img' : ''}" data-tok="${esc(pool)}|${esc(id)}" data-src="${esc(src)}" tabindex="0" role="button">${t.img ? `<img src="${esc(t.img)}" alt="">` : ''}<span>${esc(t.label)}</span></div>`;
+}
+function tokLabel(q, pool, id) { return q.pools[pool].tokens.find(x => x.id === id)?.label ?? id; }
+
+function bodyMatch(q, a, fb) {
+  const used = new Set();
+  if (!q.reuse) q.slots.forEach((s, si) => s.drops.forEach((d, di) => { if (a.ans[si][di]) used.add(d.pool + '|' + a.ans[si][di]); }));
+  const slots = a.slotOrder.map(si => {
+    const s = q.slots[si];
+    const drops = s.drops.map((d, di) => {
+      const v = a.ans[si][di];
+      const st = fb ? (matchOk(q, a, si, di) ? 'ok' : 'bad') : '';
+      return `<div class="drop ${st}" data-drop="s:${si}:${di}" tabindex="0" role="button" aria-label="Drop zone: ${esc(d.ph || q.pools[d.pool].label)}">${v ? tokHtml(q, d.pool, v, `s:${si}:${di}`) : `<span class="ph">${esc(d.ph || q.pools[d.pool].label)}</span>`}</div>`;
+    }).join('');
+    const fixes = fb ? s.drops.map((d, di) => matchOk(q, a, si, di) ? '' : fixLine(tokLabel(q, d.pool, d.answer[0]))).join('') : '';
+    return `<div class="slot ${s.img ? '' : 'no-img'}">
+      ${s.img ? `<img class="slot-img" src="${esc(s.img)}" alt="${esc(s.alt || 'Exhibit')}">` : ''}
+      <div>${s.label || s.letter ? `<div class="slot-label">${s.letter ? `<span class="letter">${esc(s.letter)}</span>` : ''}${esc(s.label || '')}</div>` : ''}
+        <div class="drops">${drops}</div>${fixes}${fb ? whyLine(s.why) : ''}</div></div>`;
+  }).join('');
+  const pools = Object.entries(q.pools).map(([k, p]) => {
+    const toks = a.tokOrder[k].filter(id => q.reuse || !used.has(k + '|' + id)).map(id => tokHtml(q, k, id, 'pool')).join('');
+    return `<div class="pool" data-drop="pool:${esc(k)}"><h4>${esc(p.label)}</h4><div class="toks">${toks || '<span class="empty">All placed — drag one back here to remove it.</span>'}</div></div>`;
+  }).join('');
+  return `<div class="match-grid"><div class="slots">${slots}</div><div class="pools">${pools}</div></div>`;
+}
+
+// order
+function bodyOrder(q, a, locked, fb) {
+  const item = id => q.items.find(t => t.id === id);
+  return `<ol class="order-list">${a.ans.map((id, i) => {
+    const t = item(id);
+    const st = fb ? (q.items[i].id === id ? 'ok' : 'bad') : '';
+    const pos = q.positions ? q.positions[i] : `Step ${i + 1}`;
+    return `<li class="order-item ${st}" data-drop="pos:${i}">
+      <span class="pos">${esc(pos)}</span>
+      <div class="tok" data-tok="o|${esc(id)}" data-src="pos:${i}" tabindex="0" role="button">
+        <span class="row" style="flex-wrap:nowrap;width:100%">${t.swatch ? `<span class="swatch" style="background:${t.swatch}"></span>` : ''}<span>${esc(t.label)}</span><span class="grip">⋮⋮</span></span>
+      </div>
+      <span class="mv">${locked ? '' : `<button data-act="mv" data-i="${i}" data-d="-1" aria-label="Move up" ${i === 0 ? 'disabled' : ''}>↑</button><button data-act="mv" data-i="${i}" data-d="1" aria-label="Move down" ${i === a.ans.length - 1 ? 'disabled' : ''}>↓</button>`}</span>
+      ${fb && st === 'bad' ? fixLine(q.items[i].label) : ''}${fb && st === 'bad' ? whyLine(q.items[i].why) : ''}
+    </li>`;
+  }).join('')}</ol>`;
+}
+
+// categorize
+function bodyCategorize(q, a, fb) {
+  const tok = (t, src) => {
+    const st = fb ? (a.ans[t.id] === t.bucket ? 'ok' : 'bad') : '';
+    return `<div class="tok ${st}" data-tok="c|${esc(t.id)}" data-src="${esc(src)}" tabindex="0" role="button"><span>${esc(t.label)}</span></div>`;
+  };
+  const items = a.itemOrder.map(id => q.items.find(t => t.id === id));
+  const unplaced = items.filter(t => !a.ans[t.id]);
+  const buckets = q.buckets.map(b => `<div class="bucket" data-drop="b:${esc(b)}"><h4>${esc(b)}</h4><div class="toks">${items.filter(t => a.ans[t.id] === b).map(t => tok(t, 'b:' + b)).join('')}</div></div>`).join('');
+  const review = fb ? `<div class="cat-review">${q.items.filter(t => a.ans[t.id] !== t.bucket || t.why).map(t =>
+    `<div>${a.ans[t.id] === t.bucket ? '✓' : '✗'} <b>${esc(t.label)}</b> → ${esc(t.bucket)}${t.why ? ` <span class="muted">— ${esc(t.why)}</span>` : ''}</div>`).join('')}</div>` : '';
+  return `<div class="pool cat-pool" data-drop="pool:items"><h4>Items to place</h4><div class="toks">${unplaced.map(t => tok(t, 'pool')).join('') || '<span class="empty">All items placed.</span>'}</div></div>
+    <div class="buckets">${buckets}</div>${review}`;
+}
+
+// fill
+function bodyFill(q, a, locked, fb) {
+  return `<div class="blanks">${q.blanks.map((b, i) => {
+    const st = fb ? (fillOk(b, a.ans[i]) ? 'ok' : 'bad') : '';
+    const ctl = b.options
+      ? `<select data-fill="${i}" ${locked ? 'disabled' : ''}><option value="">— select —</option>${b.options.map(o => `<option ${a.ans[i] === o ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>`
+      : `<input data-fill="${i}" value="${esc(a.ans[i])}" placeholder="${esc(b.ph || 'Type answer')}" ${locked ? 'disabled' : ''} autocomplete="off">`;
+    return `<div class="blank ${b.img ? 'has-img' : ''} ${st}">
+      ${b.img ? `<img src="${esc(b.img)}" alt="${esc(b.label || 'Exhibit')}">` : ''}
+      ${b.label ? `<label>${esc(b.label)}</label>` : ''}${ctl}
+      ${fb && st === 'bad' ? fixLine(b.show ?? [].concat(b.accept)[0]) : ''}${fb ? whyLine(b.why) : ''}</div>`;
+  }).join('')}</div>`;
+}
+
+// config sim
+function bodyConfig(q, a, locked, fb) {
+  const tab = a.tab || 0;
+  const sec = q.sections[tab];
+  const nav = q.sections.map((s, i) => {
+    let mk = '';
+    if (fb) mk = s.fields.every(f => fieldOk(f, a.ans[f.id], a.ans)) ? '<span class="mk" style="color:var(--ok)">✓</span>' : '<span class="mk" style="color:var(--bad)">✗</span>';
+    return `<button data-act="tab" data-i="${i}" class="${i === tab ? 'cur' : ''}">${esc(s.title)}${mk}</button>`;
+  }).join('');
+  const rows = sec.fields.map(f => {
+    const v = a.ans[f.id];
+    const st = fb ? (fieldOk(f, v, a.ans) ? 'ok' : 'bad') : '';
+    let ctl;
+    if (f.kind === 'select') ctl = `<select data-cfg="${esc(f.id)}" ${locked ? 'disabled' : ''}><option value="">— select —</option>${f.options.map(o => `<option ${v === o ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>`;
+    else if (f.kind === 'toggle') ctl = `<label class="switch"><input type="checkbox" data-cfg="${esc(f.id)}" ${v ? 'checked' : ''} ${locked ? 'disabled' : ''}><span>${esc(f.onLabel || 'Enabled')}</span></label>`;
+    else ctl = `<input data-cfg="${esc(f.id)}" value="${esc(v)}" placeholder="${esc(f.ph || '')}" ${locked ? 'disabled' : ''} autocomplete="off" spellcheck="false">`;
+    const show = f.show ?? (f.kind === 'toggle' ? ([].concat(f.answer)[0] ? 'Enabled (checked)' : 'Disabled (unchecked)') : [].concat(f.answer)[0]);
+    return `<div class="cfg-row ${st}"><label>${esc(f.label)}${f.hint ? `<span class="hint">${esc(f.hint)}</span>` : ''}</label><div>${ctl}</div>
+      ${fb && st === 'bad' ? fixLine(show) : ''}${fb ? whyLine(f.why) : ''}</div>`;
+  }).join('');
+  return `<div class="device"><div class="device-bar"><span class="dots"><i></i><i></i><i></i></span>${esc(q.device || 'Device configuration')}</div>
+    <div class="device-body"><nav class="device-nav">${nav}</nav>
+    <div class="device-panel"><h3 style="margin:0">${esc(sec.title)}</h3>${sec.note ? `<div class="small muted">${sec.note}</div>` : ''}${rows}</div></div></div>`;
+}
+
+// command line sim
+function bodyCli(q, a, locked, fb) {
+  const host = q.host || 'C:\\Users\\tech>';
+  const qs = q.questions.map((x, i) => {
+    const st = fb ? (cliOk(x, a.ans[i]) ? 'ok' : 'bad') : '';
+    return `<div class="cli-q ${st}"><p>${i + 1}. ${esc(x.q)}</p>
+      <select data-cliq="${i}" ${locked ? 'disabled' : ''}><option value="">— select —</option>${x.options.map((o, j) => `<option value="${j}" ${String(a.ans[i]) === String(j) ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>
+      ${fb && st === 'bad' ? fixLine(x.options[x.answer]) : ''}${fb ? whyLine(x.why) : ''}</div>`;
+  }).join('');
+  const hints = q.hints ? `<div class="cmd-hints">Try: ${q.hints.map(h => `<code data-act="cmd" data-cmd="${esc(h)}">${esc(h)}</code>`).join(' ')}</div>` : '';
+  return `<div class="cli-grid">
+    <div><div class="terminal"><div class="tbar"><span>Command Prompt</span><span>${esc(q.machine || '')}</span></div>
+      <div class="tbody" id="tbody" data-act="focus-term"><div id="tlines">${esc(a.term.join('\n'))}</div><div class="inrow"><span>${esc(host)}</span><input id="term-in" data-term spellcheck="false" autocomplete="off" aria-label="Command input"></div></div></div>${hints}</div>
+    <div class="cli-qs">${qs}</div></div>`;
+}
+function scrollTerm() { const b = document.getElementById('tbody'); if (b) b.scrollTop = b.scrollHeight; }
+
+function runCommand(q, a, raw) {
+  const host = q.host || 'C:\\Users\\tech>';
+  const cmd = raw.trim();
+  a.term.push(host + raw);
+  if (cmd) { a.hist.push(raw); a.histPos = a.hist.length; }
+  if (!cmd) { /* blank line */ }
+  else if (/^cls$/i.test(cmd)) a.term = [];
+  else if (/^(help|\/\?|\?)$/i.test(cmd)) a.term.push('Commands available in this simulation:\n  ' + (q.hints || []).join('\n  ') + '\n  cls\n');
+  else {
+    const n = normCmd(cmd);
+    const hit = q.commands.find(c => (c.in || []).some(x => normCmd(x) === n) || (c.re && new RegExp(c.re, 'i').test(cmd)));
+    if (hit) a.term.push(hit.out.replace(/\{arg\}/g, cmd.split(/\s+/).slice(1).join(' ')));
+    else {
+      const word = n.split(' ')[0];
+      const fb = q.fallback && q.fallback[word];
+      if (fb) a.term.push(fb.replace(/\{arg\}/g, cmd.split(/\s+/).slice(1).join(' ')));
+      else if (['ipconfig', 'ping', 'nslookup', 'tracert', 'netstat', 'pathping', 'hostname', 'net', 'netsh', 'arp', 'route'].includes(word))
+        a.term.push('This command variation is not part of this simulation. Type "help" to see what is available.\n');
+      else a.term.push(`'${cmd.split(/\s+/)[0]}' is not recognized as an internal or external command,\noperable program or batch file.\n`);
+    }
+  }
+  document.getElementById('tlines').textContent = a.term.join('\n');
+  scrollTerm();
+}
+
+// ---------- results ----------
+function renderResults() {
+  const rows = session.ids.map((id, i) => {
+    const q = byId[id]; const a = session.attempts[id];
+    return `<tr><td>${i + 1}</td><td><b>${esc(q.title)}</b><div class="small muted">${esc(TYPES[q.type])} · ${q.domain}.0 ${esc(DOMAINS[q.domain])}</div></td>
+      <td><span class="score-chip ${grade(a.score.p)}">${a.score.earned}/${a.score.total} (${fmtPct(a.score.p)})</span></td>
+      <td><button class="btn" data-act="goto" data-i="${i}">Review</button></td></tr>`;
+  }).join('');
+  const p = session.ids.reduce((x, id) => x + session.attempts[id].score.p, 0) / session.ids.length;
+  $app.innerHTML = `<div class="card">
+    <div class="row"><div><div class="muted small">PBQ section score (partial credit)</div><div class="big-score score-chip ${grade(p)}">${fmtPct(p)}</div></div>
+    <span class="spacer"></span><button class="btn primary" data-act="exam">New exam sim</button><button class="btn" data-act="home">Home</button></div>
+    <p class="muted small">CompTIA doesn't publish PBQ weighting. Aim for 85%+ here before exam day; anything under 70% has been scheduled for review tomorrow.</p>
+    <table class="results-table"><thead><tr><th>#</th><th>PBQ</th><th>Score</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+
+// ---------- drop logic ----------
+function splitTok(tok) { const i = tok.indexOf('|'); return [tok.slice(0, i), tok.slice(i + 1)]; }
+
+function doDrop(tok, src, target) {
+  const c = cur(); if (!c || isLocked()) return;
+  const { q, a } = c;
+  const [pool, id] = splitTok(tok);
+  let changed = false;
+
+  if (q.type === 'match') {
+    if (target.startsWith('pool:')) {
+      if (src.startsWith('s:')) { const [, si, di] = src.split(':'); a.ans[si][di] = null; changed = true; }
+    } else if (target.startsWith('s:')) {
+      const [, si, di] = target.split(':');
+      const d = q.slots[si].drops[di];
+      if (d.pool !== pool) { toast(`That box takes a "${q.pools[d.pool].label}" item.`); return; }
+      if (src === target) return;
+      const prev = a.ans[si][di];
+      if (src.startsWith('s:')) { const [, ssi, sdi] = src.split(':'); a.ans[ssi][sdi] = prev; }
+      a.ans[si][di] = id; changed = true;
+    }
+  } else if (q.type === 'order') {
+    if (target.startsWith('pos:') && src.startsWith('pos:')) {
+      const from = +src.slice(4), to = +target.slice(4);
+      if (from !== to) { a.ans.splice(from, 1); a.ans.splice(to, 0, id); changed = true; }
+    }
+  } else if (q.type === 'categorize') {
+    if (target.startsWith('b:')) { a.ans[id] = target.slice(2); changed = true; }
+    else if (target.startsWith('pool:')) { delete a.ans[id]; changed = true; }
+  }
+  if (changed) { a.dirty = true; renderBodyOnly(); }
+}
+
+// ---------- pointer drag & drop ----------
+let drag = null, suppressClick = false;
+
+$app.addEventListener('pointerdown', e => {
+  if (e.button > 0) return;
+  const t = e.target.closest('.tok[data-tok]');
+  if (!t || isLocked()) return;
+  drag = { el: t, x: e.clientX, y: e.clientY, started: false };
+});
+window.addEventListener('pointermove', e => {
+  if (!drag) return;
+  if (!drag.started) {
+    if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 6) return;
+    const r = drag.el.getBoundingClientRect();
+    const g = drag.el.cloneNode(true);
+    g.classList.add('ghost'); g.classList.remove('sel');
+    g.style.width = r.width + 'px';
+    document.body.appendChild(g);
+    Object.assign(drag, { started: true, ghost: g, ox: drag.x - r.left, oy: drag.y - r.top });
+    drag.el.classList.add('dragging-src');
+    clearSel();
+  }
+  e.preventDefault();
+  drag.ghost.style.left = (e.clientX - drag.ox) + 'px';
+  drag.ghost.style.top = (e.clientY - drag.oy) + 'px';
+  const over = document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-drop]');
+  if (over !== drag.over) { drag.over?.classList.remove('over'); over?.classList.add('over'); drag.over = over; }
+  if (e.clientY < 70) scrollBy(0, -14); else if (e.clientY > innerHeight - 50) scrollBy(0, 14);
+}, { passive: false });
+function endDrag(e) {
+  const d = drag; drag = null;
+  if (!d || !d.started) return;
+  d.ghost.remove(); d.el.classList.remove('dragging-src'); d.over?.classList.remove('over');
+  suppressClick = true; setTimeout(() => { suppressClick = false; }, 0);
+  if (!e) return;
+  const target = document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-drop]');
+  if (target) doDrop(d.el.dataset.tok, d.el.dataset.src, target.dataset.drop);
+}
+window.addEventListener('pointerup', e => endDrag(e));
+window.addEventListener('pointercancel', () => endDrag(null));
+
+function clearSel() { if (sel) sel.el.classList.remove('sel'); sel = null; }
+function setSel(el) { clearSel(); sel = { el, tok: el.dataset.tok, src: el.dataset.src }; el.classList.add('sel'); }
+
+// ---------- events ----------
+document.addEventListener('click', e => {
+  if (suppressClick) return;
+  const act = e.target.closest('[data-act]');
+  if (act && !act.disabled) { handleAct(act.dataset.act, act); return; }
+  if (route !== 'q' || isLocked()) return;
+  const tok = e.target.closest('.tok[data-tok]');
+  const drop = e.target.closest('[data-drop]');
+  if (tok) {
+    if (sel && sel.el === tok) { clearSel(); return; }
+    if (sel && drop && tok.dataset.src !== 'pool') { const s = sel; clearSel(); doDrop(s.tok, s.src, drop.dataset.drop); return; }
+    setSel(tok); return;
+  }
+  if (drop && sel) { const s = sel; clearSel(); doDrop(s.tok, s.src, drop.dataset.drop); }
+});
+
+document.addEventListener('keydown', e => {
+  const t = e.target;
+  if (t.id === 'term-in') {
+    const c = cur(); if (!c) return;
+    if (e.key === 'Enter') { e.preventDefault(); runCommand(c.q, c.a, t.value); t.value = ''; }
+    else if (e.key === 'ArrowUp' && c.a.hist.length) { e.preventDefault(); c.a.histPos = Math.max(0, c.a.histPos - 1); t.value = c.a.hist[c.a.histPos] || ''; }
+    else if (e.key === 'ArrowDown' && c.a.hist.length) { e.preventDefault(); c.a.histPos = Math.min(c.a.hist.length, c.a.histPos + 1); t.value = c.a.hist[c.a.histPos] || ''; }
+    return;
+  }
+  if ((e.key === 'Enter' || e.key === ' ') && t.matches && t.matches('.tok[data-tok], [data-drop]')) { e.preventDefault(); t.click(); }
+  if (e.key === 'Escape') clearSel();
+});
+
+$app.addEventListener('input', e => {
+  const t = e.target;
+  if (t.dataset.filter != null) {
+    filters[t.dataset.filter] = t.value;
+    store.settings.filters = filters; save();
+    if (t.tagName === 'INPUT') { clearTimeout(renderHome.t); renderHome.t = setTimeout(() => { renderHome(); const i = $app.querySelector('[data-filter="text"]'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }, 200); }
+    else renderHome();
+    return;
+  }
+  const c = cur(); if (!c || isLocked()) return;
+  if (t.dataset.fill != null) c.a.ans[+t.dataset.fill] = t.value;
+  else if (t.dataset.cfg != null) c.a.ans[t.dataset.cfg] = t.type === 'checkbox' ? t.checked : t.value;
+  else if (t.dataset.cliq != null) c.a.ans[+t.dataset.cliq] = t.value;
+  else return;
+  c.a.dirty = true;
+});
+
+function go(i) {
+  if (i < 0 || i >= session.ids.length) return;
+  session.idx = i; route = 'q'; render(); scrollTo(0, 0);
+}
+
+function handleAct(act, el) {
+  const c = cur();
+  switch (act) {
+    case 'home':
+      if (session && session.mode === 'exam' && !session.submitted && route === 'q' && !confirm('Leave the exam? Your answers will be lost.')) return;
+      route = 'home'; session = null; render(); break;
+    case 'theme': {
+      const dark = document.documentElement.dataset.theme
+        ? document.documentElement.dataset.theme === 'dark'
+        : matchMedia('(prefers-color-scheme: dark)').matches;
+      store.settings.theme = dark ? 'light' : 'dark'; save(); applyTheme(); break;
+    }
+    case 'exam': startExam(); break;
+    case 'smart': startPractice(pickWeighted(Math.min(10, BANK.length), BANK)); break;
+    case 'due': startPractice(dueList().map(q => q.id)); break;
+    case 'open': startPractice(filteredBank().map(q => q.id), +el.dataset.i); break;
+    case 'practice-all': startPractice(shuffle(filteredBank().map(q => q.id))); break;
+    case 'prev': go(session.idx - 1); break;
+    case 'next': go(session.idx + 1); break;
+    case 'goto': go(+el.dataset.i); break;
+    case 'results': route = 'results'; render(); break;
+    case 'submit': submitExam(false); break;
+    case 'flag': session.flags[c.q.id] = !session.flags[c.q.id]; render(); break;
+    case 'check':
+      c.a.score = score(c.q, c.a); c.a.checked = true;
+      if (!c.a.recorded) { record(c.q, c.a.score.p); c.a.recorded = true; }
+      render(); break;
+    case 'reveal':
+      if (!c.a.recorded) { record(c.q, 0); c.a.recorded = true; }
+      revealAnswers(c.q, c.a); c.a.score = score(c.q, c.a); c.a.checked = true; c.a.revealed = true; render(); break;
+    case 'retry': case 'reset':
+      session.attempts[c.q.id] = newAttempt(c.q); render(); break;
+    case 'mv': {
+      if (isLocked()) return;
+      const i = +el.dataset.i, j = i + +el.dataset.d;
+      if (j < 0 || j >= c.a.ans.length) return;
+      [c.a.ans[i], c.a.ans[j]] = [c.a.ans[j], c.a.ans[i]]; c.a.dirty = true; renderBodyOnly();
+      $app.querySelector(`[data-act="mv"][data-i="${j}"][data-d="${el.dataset.d}"]`)?.focus();
+      break;
+    }
+    case 'tab': c.a.tab = +el.dataset.i; renderBodyOnly(); break;
+    case 'focus-term': if (window.getSelection().toString() === '') document.getElementById('term-in')?.focus(); break;
+    case 'cmd': { const i = document.getElementById('term-in'); if (i && !isLocked()) { i.value = el.dataset.cmd; i.focus(); } break; }
+    case 'export': {
+      const blob = new Blob([JSON.stringify(store, null, 2)], { type: 'application/json' });
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(blob); link.download = `pbq-progress-${new Date().toISOString().slice(0, 10)}.json`;
+      link.click(); setTimeout(() => URL.revokeObjectURL(link.href), 1000); break;
+    }
+    case 'import': document.getElementById('import-file').click(); break;
+    case 'wipe':
+      if (confirm('Erase all saved scores and review schedule?')) { store.stats = {}; store.exams = []; save(); render(); toast('Progress reset.'); }
+      break;
+  }
+}
+
+$app.addEventListener('change', e => {
+  if (e.target.id !== 'import-file' || !e.target.files[0]) return;
+  const r = new FileReader();
+  r.onload = () => {
+    try {
+      const data = JSON.parse(r.result);
+      if (!data || typeof data.stats !== 'object') throw new Error('bad file');
+      store.stats = data.stats; store.exams = data.exams || []; save(); render(); toast('Progress imported.');
+    } catch { toast('That file is not a PBQ Trainer export.'); }
+  };
+  r.readAsText(e.target.files[0]);
+});
+
+function applyTheme() {
+  if (store.settings.theme) document.documentElement.dataset.theme = store.settings.theme;
+  else delete document.documentElement.dataset.theme;
+}
+
+window.addEventListener('beforeunload', e => {
+  if (session && session.mode === 'exam' && !session.submitted) { e.preventDefault(); e.returnValue = ''; }
+});
+
+applyTheme();
+render();
+})();
