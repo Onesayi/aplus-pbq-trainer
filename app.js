@@ -246,6 +246,7 @@ function render() {
   sel = null;
   const real = !!session?.real;
   document.body.classList.toggle('tc', route === 'tc-start' || (real && (route === 'results' || !session.submitted)));
+  document.body.classList.toggle('home', route === 'home');
   if (route === 'home') renderHome();
   else if (route === 'q') renderQuestion();
   else if (route === 'results') renderResults();
@@ -302,6 +303,63 @@ function filteredBank() {
     (!t || (q.title + ' ' + (q.ref || '') + ' ' + (q.objective || '')).toLowerCase().includes(t)));
 }
 
+// Original hero illustration (inline SVG, no image files): a CPU on a circuit board wired to the kit A+ covers.
+const HERO_ART = (() => {
+  const pins = [];
+  for (let i = 0; i < 6; i++) {
+    const p = 225 + i * 14;
+    pins.push(`M${p} 117V125`, `M${p} 215V223`, `M207 ${p - 50}H215`, `M305 ${p - 50}H313`);
+  }
+  const traces = [
+    'M215 150H160V95H122',      // CPU -> server
+    'M260 125V72',              // CPU -> cloud
+    'M305 150H360V88H395',      // CPU -> router
+    'M305 190H350V255H380',     // CPU -> laptop
+    'M215 190H170V262H134',     // CPU -> phone
+    'M260 215V281'              // CPU -> RAID drives
+  ];
+  const tr = traces.map(d => `<path class="trace" d="${d}"/>`).join('');
+  const fl = traces.map((d, i) => `<path class="flow f${i}" d="${d}"/>`).join('');
+  return `<svg class="hero-art" viewBox="0 0 520 340" role="img" aria-label="Illustration: a CPU on a circuit board linked to a server, router, laptop, phone, cloud and RAID drives">
+  <defs>
+    <linearGradient id="hg-chip" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1d4170"/><stop offset="1" stop-color="#0d213b"/></linearGradient>
+    <linearGradient id="hg-dev" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#16304f"/><stop offset="1" stop-color="#0d1e34"/></linearGradient>
+    <filter id="hg-glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="2.2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+  </defs>
+  <g fill="none">${tr}${fl}</g>
+  <g class="pins">${pins.map(d => `<path d="${d}"/>`).join('')}</g>
+  <rect x="215" y="125" width="90" height="90" rx="8" fill="url(#hg-chip)" stroke="#4fb3ff" stroke-width="1.5"/>
+  <rect x="229" y="139" width="62" height="62" rx="4" fill="none" stroke="#4fb3ff" stroke-opacity=".45"/>
+  <text x="260" y="166" class="chip-t">A+</text><text x="260" y="184" class="chip-s">220-1201</text>
+
+  <g class="dev"><rect x="55" y="52" width="66" height="84" rx="5"/>
+    <path d="M55 80H121M55 108H121" class="ln"/>
+    <circle cx="66" cy="66" r="3" class="led l1"/><circle cx="66" cy="94" r="3" class="led l2"/><circle cx="66" cy="122" r="3" class="led l3"/>
+    <path d="M78 66H112M78 94H112M78 122H112" class="ln"/></g>
+  <text x="88" y="152" class="lbl">SRV-01</text>
+
+  <g class="dev"><path d="M226 66a16 16 0 0 1 4-31a22 22 0 0 1 41-6a17 17 0 0 1 21 20a12 12 0 0 1-3 17Z"/></g>
+  <text x="300" y="60" class="lbl" style="text-anchor:start">IaaS · SaaS</text>
+
+  <g class="dev"><rect x="395" y="72" width="76" height="32" rx="5"/>
+    <path d="M410 72V52M456 72V52" class="ln"/>
+    <circle cx="410" cy="88" r="2.6" class="led l2"/><circle cx="421" cy="88" r="2.6" class="led l1"/><circle cx="432" cy="88" r="2.6" class="led l3"/></g>
+  <g class="wifi"><path d="M440 46a12 12 0 0 1 16 0"/><path d="M434 40a20 20 0 0 1 28 0"/><path d="M428 34a28 28 0 0 1 40 0"/></g>
+  <text x="433" y="120" class="lbl">192.168.1.1</text><text x="487" y="44" class="lbl">5 GHz</text>
+
+  <g class="dev"><rect x="380" y="226" width="80" height="50" rx="4"/><path d="M370 282H470L462 292H378Z"/></g>
+  <text x="388" y="244" class="term">C:\\&gt; ipconfig</text><text x="388" y="258" class="term">169.254.x.x?</text>
+  <rect x="388" y="263" width="6" height="8" class="cursor"/>
+
+  <g class="dev"><rect x="104" y="236" width="30" height="54" rx="6"/><path d="M114 284H124" class="ln"/></g>
+  <text x="119" y="306" class="lbl">MDM</text>
+
+  <g class="dev"><rect x="228" y="281" width="64" height="12" rx="3"/><rect x="228" y="296" width="64" height="12" rx="3"/><rect x="228" y="311" width="64" height="12" rx="3"/>
+    <circle cx="284" cy="287" r="2.2" class="led l1"/><circle cx="284" cy="302" r="2.2" class="led l3"/><circle cx="284" cy="317" r="2.2" class="led l2"/></g>
+  <text x="260" y="337" class="lbl">RAID 6</text>
+</svg>`;
+})();
+
 function renderHome() {
   const attempted = BANK.filter(q => store.stats[q.id]);
   const mastered = BANK.filter(q => (store.stats[q.id]?.box || 0) >= 3).length;
@@ -331,16 +389,28 @@ function renderHome() {
 
   const opt = (v, label, curv) => `<option value="${esc(v)}" ${curv === v ? 'selected' : ''}>${esc(label)}</option>`;
   $app.innerHTML = `
+  <section class="landing">
+    <div class="landing-copy">
+      <span class="eyebrow"><span class="live"></span>CompTIA A+ 220-1201 · Core 1 · PBQ Trainer</span>
+      <h1>Master the hands-on questions <span class="grad">before exam day</span></h1>
+      <p>${BANK.length} performance-based questions${HAS_MESSER ? ` (${BANK.filter(q => q.source === 'messer').length} from your Professor Messer practice exams, ${BANK.filter(q => q.source === 'original').length} original)` : ''}: drag and drop, ordering, router and BIOS configuration sims, and a working command prompt. Scored with partial credit, just like the real exam.</p>
+      <div class="row landing-cta">
+        <button class="btn primary" data-act="tc-setup">Start a test-centre exam</button>
+        <button class="btn glass" data-act="smart">Smart practice</button>
+      </div>
+      <div class="landing-stats">
+        <div><b>${attempted.length}/${BANK.length}</b><span>Attempted</span></div>
+        <div><b>${mastered}</b><span>Mastered</span></div>
+        <div><b>${fmtPct(avg)}</b><span>Avg score</span></div>
+        <div><b>${due.length}</b><span>Due today</span></div>
+      </div>
+    </div>
+    <div class="landing-art">${HERO_ART}</div>
+  </section>
+
   <section class="hero">
     <div class="card">
-      <h1 style="font-size:24px">A+ Core 1 PBQ Trainer</h1>
-      <p class="muted" style="margin:0">${BANK.length} performance-based questions${HAS_MESSER ? ` — ${BANK.filter(q => q.source === 'messer').length} from your Professor Messer practice exams, ${BANK.filter(q => q.source === 'original').length} original` : ''} — drag-and-drop, ordering, categorizing, fill-in, router/BIOS config sims, and a command prompt.</p>
-      <div class="stats">
-        <div class="stat"><b>${attempted.length}/${BANK.length}</b><span>Attempted</span></div>
-        <div class="stat"><b>${mastered}</b><span>Mastered (box 3+)</span></div>
-        <div class="stat"><b>${fmtPct(avg)}</b><span>Avg latest score</span></div>
-        <div class="stat"><b>${due.length}</b><span>Due for review</span></div>
-      </div>
+      <h3>Study modes</h3>
       <div class="modes">
         <button class="mode primary" data-act="tc-setup"><h3>Test-centre mode</h3><p>Looks and flows like the real exam: no hints, mark for review, item review, scaled score.</p></button>
         <button class="mode" data-act="exam"><h3>Exam simulation</h3><p>${EXAM_SIZE} PBQs, ${EXAM_SIZE * EXAM_MIN_PER_Q}-min timer, flag &amp; skip, scored at the end with partial credit.</p></button>
