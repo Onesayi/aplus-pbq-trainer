@@ -11,7 +11,7 @@ There are no dependencies and no build step, and it works offline. Plain HTML, C
 ## Features
 | | |
 |---|---|
-| **23 original PBQs** | Cover all five 220-1201 domains, with extra focus on topics new to 1201: 6 GHz and channel selection, DHCP reservations, containers vs hypervisors, ingress/egress metering, Mini LED, refresh rate and color gamut, BIOS temperature monitoring, missing RAID arrays, and stylus and MDM issues |
+| **29 original PBQs** | Cover all five 220-1201 domains, with extra focus on topics new to 1201: 6 GHz and channel selection, DHCP reservations, containers vs hypervisors, ingress/egress metering, Mini LED, refresh rate and color gamut, BIOS temperature monitoring, missing RAID arrays, and stylus and MDM issues. Includes a 7-question RAID set: building an array to requirements, choosing levels, mixed-drive capacity, failure analysis, drive replacement and diagnosis |
 | **6 interaction types** | Drag & drop matching (single or multi-field, image or diagram based), ordering, categorize into buckets, fill-in / dropdown, configuration simulators, and a command-line simulator |
 | **Config sims** | SOHO wireless router hardening, BIOS/UEFI setup, access point channel planning from Wi-Fi analyzer output, static printer IP |
 | **CLI labs** | Type `ipconfig`, `ping`, `nslookup` and `tracert` to diagnose APIPA and DNS faults, then answer the questions |

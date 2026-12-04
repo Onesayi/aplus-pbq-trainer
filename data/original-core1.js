@@ -364,6 +364,96 @@ window.PBQ_BANK.push(
 },
 
 {
+  id: 'orig-raid-build', source: 'original', domain: 3, objective: '3.4', type: 'config',
+  title: 'Build a RAID array to requirements',
+  prompt: `You are setting up storage on a new file server. Create a virtual disk that meets <b>all</b> requirements:
+  <ol>
+    <li>Survives <b>any two</b> drives failing at the same time.</li>
+    <li>Provides <b>at least 12 TB</b> of usable space.</li>
+    <li>Uses as <b>few</b> drives as possible. Any drive left over must take over automatically when a member fails.</li>
+  </ol>`,
+  exhibitTitle: 'Installed drives',
+  exhibit: `<table><tr><th>Bay</th><th>Drive</th><th>Status</th></tr>
+    <tr><td>0</td><td>4 TB SAS HDD</td><td>Unconfigured</td></tr>
+    <tr><td>1</td><td>4 TB SAS HDD</td><td>Unconfigured</td></tr>
+    <tr><td>2</td><td>4 TB SAS HDD</td><td>Unconfigured</td></tr>
+    <tr><td>3</td><td>4 TB SAS HDD</td><td>Unconfigured</td></tr>
+    <tr><td>4</td><td>4 TB SAS HDD</td><td>Unconfigured</td></tr>
+    <tr><td>5</td><td>4 TB SAS HDD</td><td>Unconfigured</td></tr></table>`,
+  device: 'RAID Controller Setup Utility · Create Virtual Disk',
+  sections: [{
+    title: 'Virtual disk', note: 'Six 4 TB drives are available.',
+    fields: [
+      { id: 'level', label: 'RAID level', kind: 'select', options: ['RAID 0', 'RAID 1', 'RAID 5', 'RAID 6', 'RAID 10'], answer: 'RAID 6',
+        why: 'Only RAID 6 guarantees survival of any two failures. RAID 10 survives two only if they are in different mirror pairs.' },
+      { id: 'n', label: 'Number of member drives', kind: 'select', options: ['2', '3', '4', '5', '6'], solution: '5',
+        check: (v, all) => all.level === 'RAID 6' && v === '5',
+        why: 'RAID 6 usable = (n − 2) × 4 TB. Five drives give exactly 12 TB.' },
+      { id: 'cap', label: 'Usable capacity of the virtual disk (TB)', kind: 'text', ph: 'TB', solution: '12',
+        check: (v, all) => all.level === 'RAID 6' && all.n === '5' && parseFloat(String(v).replace(',', '.')) === 12,
+        why: '(5 − 2) × 4 TB = 12 TB.' },
+      { id: 'spare', label: 'Role of the remaining drive (bay 5)', kind: 'select', options: ['Unassigned', 'Global hot spare', 'Separate RAID 0 volume', 'Remove it from the server'], answer: 'Global hot spare',
+        why: 'A hot spare starts rebuilding automatically as soon as a member fails.' }
+    ]
+  }],
+  explain: 'Several setups would survive failures, but only RAID 6 on five drives meets all three requirements. The leftover drive becomes a hot spare, which shortens the time the array runs degraded.'
+},
+
+{
+  id: 'orig-raid-match', source: 'original', domain: 3, objective: '3.4', type: 'match', reuse: true,
+  title: 'Choose the RAID level',
+  prompt: 'Match each system to the best RAID level. <i>Levels can be used more than once.</i>',
+  poolLabel: 'RAID levels',
+  tokens: ['RAID 0', 'RAID 1', 'RAID 5', 'RAID 6', 'RAID 10'],
+  slots: [
+    { label: 'SQL database server: high read/write performance and redundancy, budget not a concern, 8 drives', answer: 'RAID 10', why: 'Mirrored pairs, then striped, give the best mix of speed and redundancy.' },
+    { label: 'Receptionist PC with two identical SSDs that must keep booting if one fails', answer: 'RAID 1', why: 'A two-drive mirror.' },
+    { label: 'Archive NAS: get the most usable space from 5 drives while surviving one failure', answer: 'RAID 5', why: 'Loses only one drive’s worth of space to parity.' },
+    { label: '3D render cache: temporary files regenerated every night, speed is all that matters', answer: 'RAID 0', why: 'No redundancy is needed for throwaway data.' },
+    { label: 'Records server: 7 drives, must survive two failures, capacity matters more than write speed', answer: 'RAID 6', why: 'Double parity survives two failures and wastes less space than RAID 10.' },
+    { label: 'Home NAS with exactly two drives for family photos that must survive a drive failure', answer: 'RAID 1', why: 'With two drives, the only fault-tolerant option is a mirror.' }
+  ],
+  explain: 'Ask three questions: how many failures must it survive, how many drives are there, and does speed or capacity matter more? RAID 0 is never right when the data matters.'
+},
+
+{
+  id: 'orig-raid-capacity2', source: 'original', domain: 3, objective: '3.4', type: 'fill',
+  title: 'RAID capacity with mixed drives',
+  prompt: 'Enter the usable capacity in TB, numbers only. Every member counts as the size of the <b>smallest</b> drive in the array.',
+  blanks: [
+    { label: 'RAID 5: three 1 TB drives and one 500 GB drive (answer in GB)', nums: true, accept: '1500', why: '(4 − 1) × 500 GB = 1500 GB (1.5 TB).' },
+    { label: 'RAID 10: eight 2 TB drives', nums: true, accept: '8', why: 'Half of 16 TB.' },
+    { label: 'RAID 6: five 3 TB drives', nums: true, accept: '9', why: '(5 − 2) × 3 TB = 9 TB.' },
+    { label: 'RAID 0: two 1 TB drives and one 2 TB drive', nums: true, accept: '3', why: 'Three members at 1 TB each.' },
+    { label: 'RAID 1: a 4 TB drive mirrored with a 2 TB drive', nums: true, accept: '2', why: 'A mirror is only as big as its smaller drive.' },
+    { label: 'RAID 6: six 4 TB drives and two 2 TB drives', nums: true, accept: '12', why: 'Eight members at 2 TB: (8 − 2) × 2 TB = 12 TB.' }
+  ],
+  explain: 'Formulas: RAID 0 = n × s, RAID 1 = s, RAID 5 = (n − 1) × s, RAID 6 = (n − 2) × s, RAID 10 = (n ÷ 2) × s, where n = number of drives and s = the smallest drive. Mixing sizes wastes space on the larger drives.'
+},
+
+{
+  id: 'orig-raid-failures', source: 'original', domain: 3, objective: '3.4', type: 'categorize',
+  title: 'Which failures destroy the array?',
+  prompt: 'The exhibit shows how a 4-drive RAID 10 is built. Categorize each failure scenario.',
+  exhibitTitle: 'RAID 10 layout',
+  exhibit: `<table><tr><th>Mirror pair A</th><th>Mirror pair B</th></tr>
+    <tr><td>D1 ⇄ D2</td><td>D3 ⇄ D4</td></tr></table>
+    <p>Data is striped across pair A and pair B.</p>`,
+  buckets: ['Data lost', 'Array survives'],
+  items: [
+    { label: 'RAID 10: D1 and D2 fail', bucket: 'Data lost', why: 'Both copies in pair A are gone.' },
+    { label: 'RAID 10: D3 and D4 fail', bucket: 'Data lost', why: 'Both copies in pair B are gone.' },
+    { label: 'RAID 10: D1 and D3 fail', bucket: 'Array survives', why: 'One drive left in each pair.' },
+    { label: 'RAID 10: D2 and D4 fail', bucket: 'Array survives', why: 'One drive left in each pair.' },
+    { label: 'RAID 5 (4 drives): a drive fails, then a second fails during the rebuild', bucket: 'Data lost', why: 'RAID 5 survives only one failure.' },
+    { label: 'RAID 6 (5 drives): two drives fail at the same moment', bucket: 'Array survives', why: 'Double parity covers two failures.' },
+    { label: 'RAID 1: one drive fails and isn’t replaced for a week', bucket: 'Array survives', why: 'It still works, but it has no protection left.' },
+    { label: 'RAID 0 (3 drives): one drive fails', bucket: 'Data lost', why: 'Every file is striped across all members.' }
+  ],
+  explain: 'RAID 10 dies only when both drives in the same mirror pair fail. A degraded array still works, but it is one failure away from data loss, so replace drives quickly.'
+},
+
+{
   id: 'orig-bios', source: 'original', domain: 3, objective: '3.5', type: 'config',
   title: 'Configure BIOS/UEFI for a new workstation',
   prompt: `Configure the firmware so the technician can meet these requirements:
@@ -466,6 +556,36 @@ window.PBQ_BANK.push(
     { label: 'An HDD that’s 98% full is extremely slow', answer: 'Run a disk optimisation / check free space', why: 'Low free space and fragmentation slow mechanical drives.' }
   ],
   explain: 'Reinstalling the OS doesn’t fix hardware or RAID configuration problems. Missing drive arrays are new in 220-1201.'
+},
+
+{
+  id: 'orig-raid-replace', source: 'original', domain: 5, objective: '5.2', type: 'order',
+  title: 'Replace a failed RAID 5 drive',
+  prompt: 'The server’s RAID console shows the RAID 5 array as <b>Degraded</b> and the bay 3 LED is amber. Put the steps in the correct order.',
+  items: [
+    { label: 'Confirm the last backup completed and can be restored', why: 'A rebuild stresses the surviving drives, and a second failure loses everything.' },
+    { label: 'Identify the failed drive in the RAID management utility', why: 'Pulling the wrong drive from a degraded array destroys it.' },
+    { label: 'Hot-swap the failed drive for one of equal or larger capacity', why: 'A smaller drive can’t join the array.' },
+    { label: 'Start the rebuild and monitor it until the array is Optimal', why: 'The array is unprotected until the rebuild finishes.' },
+    { label: 'Document the failure and the fix in the ticket', why: 'Documentation is always the last step of the troubleshooting method.' }
+  ],
+  explain: 'Protect the data first, verify before you pull, then replace, rebuild and document.'
+},
+
+{
+  id: 'orig-raid-diagnose', source: 'original', domain: 5, objective: '5.2', type: 'match',
+  title: 'Diagnose the RAID problem',
+  prompt: 'Match each symptom to its most likely cause. <i>Not all causes will be used.</i>',
+  poolLabel: 'Causes',
+  tokens: ['SATA mode reset from RAID to AHCI', 'A member drive failed; reads are rebuilt from parity', 'Replacement drive is smaller than the other members', 'The drive is failing; replace it proactively', 'The array’s configuration is on a different controller model', 'The RAID level changed to RAID 0 on its own', 'The operating system is corrupt'],
+  slots: [
+    { label: 'After the CMOS battery was replaced, Windows shows two separate disks instead of one RAID volume', answer: 'SATA mode reset from RAID to AHCI', why: 'Clearing CMOS restores default firmware settings, including the controller mode.' },
+    { label: 'A RAID 5 file server is suddenly very slow, and the console says Degraded', answer: 'A member drive failed; reads are rebuilt from parity', why: 'Missing data is recalculated from parity on every read.' },
+    { label: 'A new drive is inserted, but the controller refuses to start a rebuild', answer: 'Replacement drive is smaller than the other members', why: 'The replacement must be at least as large as the drive it replaces.' },
+    { label: 'One drive in a RAID 1 pair clicks and reports S.M.A.R.T. reallocated-sector warnings', answer: 'The drive is failing; replace it proactively', why: 'Replace it before the mirror is left with a single drive.' },
+    { label: 'The drives were moved to a replacement server, and its controller reports a “foreign configuration”', answer: 'The array’s configuration is on a different controller model', why: 'Import the foreign configuration or use a compatible controller. Don’t initialise the disks.' }
+  ],
+  explain: 'RAID levels never change by themselves, and reinstalling the OS doesn’t fix controller or drive problems. Never initialise disks that hold data you still need.'
 },
 
 {
