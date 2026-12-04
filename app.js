@@ -193,9 +193,36 @@ function startExam() {
   session = { mode: 'exam', ids, idx: 0, attempts: {}, flags: {}, endsAt: Date.now() + ids.length * EXAM_MIN_PER_Q * 60000, submitted: false };
   route = 'q'; render(); scrollTo(0, 0);
 }
-function submitExam(auto) {
+
+// Test-centre mode: same scoring as the exam sim, but the screen and flow work like the real exam.
+const PASS_SCORE = 675;                          // 220-1201 passing score on the 100–900 scale
+const tcOpts = () => Object.assign({ n: 5, min: 4 }, store.settings.tc);
+function startRealExam() {
+  const o = tcOpts();
+  const ids = pickWeighted(Math.min(o.n, BANK.length), BANK);
+  session = { mode: 'exam', real: true, ids, idx: 0, attempts: {}, flags: {}, seen: {}, endsAt: Date.now() + ids.length * o.min * 60000, submitted: false };
+  route = 'q'; render(); scrollTo(0, 0);
+}
+// Has every part of the PBQ been answered? Drives the Item review "Incomplete" status.
+function isComplete(q, a) {
+  if (!a) return false;
+  switch (q.type) {
+    case 'match': return a.ans.every(r => r.every(Boolean));
+    case 'categorize': return q.items.every(t => a.ans[t.id]);
+    case 'fill': return q.blanks.every((b, i) => String(a.ans[i] ?? '').trim() !== '');
+    case 'config': { let ok = true; eachField(q, f => { if (f.kind !== 'toggle' && String(a.ans[f.id] ?? '').trim() === '') ok = false; }); return ok; }
+    case 'cli': return a.ans.every(v => v !== '');
+    default: return !!a.dirty;                   // ordering: complete once the candidate has arranged it
+  }
+}
+function itemStatus(id) {
+  if (!session.seen[id]) return 'Unseen';
+  return isComplete(byId[id], session.attempts[id]) ? 'Complete' : 'Incomplete';
+}
+
+function submitExam(auto, confirmed = false) {
   if (!session || session.submitted) return;
-  if (!auto) {
+  if (!auto && !confirmed) {
     const blank = session.ids.filter(id => !session.attempts[id]?.dirty).length;
     const msg = blank ? `${blank} PBQ(s) are untouched. Submit anyway?` : 'Submit the exam and see your score?';
     if (!confirm(msg)) return;
@@ -208,7 +235,7 @@ function submitExam(auto) {
     record(q, a.score.p); sum += a.score.p;
   });
   session.submitted = true;
-  store.exams.push({ at: Date.now(), n: session.ids.length, p: sum / session.ids.length, ids: session.ids });
+  store.exams.push({ at: Date.now(), n: session.ids.length, p: sum / session.ids.length, ids: session.ids, real: !!session.real });
   store.exams = store.exams.slice(-30); save();
   route = 'results'; render(); scrollTo(0, 0);
   if (auto) toast("Time's up — exam submitted.");
@@ -217,13 +244,25 @@ function submitExam(auto) {
 // ---------- rendering: shell ----------
 function render() {
   sel = null;
+  const real = !!session?.real;
+  document.body.classList.toggle('tc', route === 'tc-start' || (real && (route === 'results' || !session.submitted)));
   if (route === 'home') renderHome();
   else if (route === 'q') renderQuestion();
   else if (route === 'results') renderResults();
+  else if (route === 'tc-start') renderTcStart();
+  else if (route === 'review') renderItemReview();
   renderTopbar();
 }
 
 function renderTopbar() {
+  if (session?.real && !session.submitted && (route === 'q' || route === 'review')) {
+    const id = session.ids[session.idx];
+    $mid.innerHTML = `<span class="tc-name">A+ Core 1 practice exam</span><span class="spacer"></span>
+      ${route === 'q' ? `<label class="tc-mark"><input type="checkbox" data-act="flag" ${session.flags[id] ? 'checked' : ''}> Mark for review</label>
+      <span class="tc-count">Question ${session.idx + 1} of ${session.ids.length}</span>` : '<span class="tc-count">Item review</span>'}
+      <span class="timer" id="timer"></span>`;
+    tick(); return;
+  }
   if (route === 'q' && session) {
     const label = session.mode === 'exam' ? (session.submitted ? 'Exam review' : 'Exam simulation') : 'Practice';
     let h = `<span class="muted small">${label} · ${session.idx + 1} / ${session.ids.length}</span>`;
@@ -237,7 +276,7 @@ function tick() {
   if (!t || !session || session.mode !== 'exam' || session.submitted) return;
   const left = Math.max(0, session.endsAt - Date.now());
   const m = Math.floor(left / 60000), s = Math.floor(left / 1000) % 60;
-  t.textContent = `⏱ ${m}:${String(s).padStart(2, '0')}`;
+  t.textContent = `${session.real ? 'Time remaining ' : '⏱ '}${m}:${String(s).padStart(2, '0')}`;
   t.classList.toggle('low', left < 120000);
   if (left <= 0) submitExam(true);
 }
@@ -303,7 +342,8 @@ function renderHome() {
         <div class="stat"><b>${due.length}</b><span>Due for review</span></div>
       </div>
       <div class="modes">
-        <button class="mode primary" data-act="exam"><h3>Exam simulation</h3><p>${EXAM_SIZE} PBQs, ${EXAM_SIZE * EXAM_MIN_PER_Q}-min timer, flag &amp; skip, scored at the end with partial credit.</p></button>
+        <button class="mode primary" data-act="tc-setup"><h3>Test-centre mode</h3><p>Looks and flows like the real exam: no hints, mark for review, item review, scaled score.</p></button>
+        <button class="mode" data-act="exam"><h3>Exam simulation</h3><p>${EXAM_SIZE} PBQs, ${EXAM_SIZE * EXAM_MIN_PER_Q}-min timer, flag &amp; skip, scored at the end with partial credit.</p></button>
         <button class="mode" data-act="smart"><h3>Smart practice</h3><p>10 PBQs weighted to new, weak and due items. Instant per-item feedback.</p></button>
         <button class="mode" data-act="due" ${due.length ? '' : 'disabled style="opacity:.5"'}><h3>Review due (${due.length})</h3><p>Spaced repetition: missed items come back sooner, mastered ones later.</p></button>
       </div>
@@ -349,6 +389,75 @@ function renderHome() {
   </section>`;
 }
 
+// ---------- rendering: test-centre mode ----------
+function renderTcStart() {
+  const o = tcOpts();
+  const pick = (key, vals) => `<select data-tc="${key}">${vals.map(([v, t]) => `<option value="${v}" ${o[key] === v ? 'selected' : ''}>${t}</option>`).join('')}</select>`;
+  $app.innerHTML = `<div class="tc-panel">
+    <h2>A+ Core 1 practice exam: performance-based questions</h2>
+    <p>This mode works like exam day. Questions have no titles, objective tags or hints, and nothing is marked until you end the exam.</p>
+    <ul class="tips">
+      <li>On the real exam, the PBQs usually come first. You can move back and forth and change any answer until you end the exam.</li>
+      <li>Tick <b>Mark for review</b> on anything you want to revisit. <b>Item review</b> lists every question as Unseen, Incomplete or Complete.</li>
+      <li>Partial credit counts, so answer every part. <b>Reset</b> puts a simulation back to its starting state.</li>
+      <li>When the timer reaches zero, the exam ends and is scored automatically.</li>
+    </ul>
+    <div class="tc-opts">
+      <label>Number of PBQs ${pick('n', [[3, '3'], [4, '4'], [5, '5'], [6, '6']])}</label>
+      <label>Time per PBQ ${pick('min', [[3, '3 min (tight)'], [4, '4 min (standard)'], [5, '5 min (relaxed)']])}</label>
+      <span class="muted">Total: <b>${o.n * o.min} minutes</b></span>
+    </div>
+    <div class="row" style="margin-top:18px"><button class="btn" data-act="home">Back</button><span class="spacer"></span>
+      <button class="btn primary" data-act="tc-begin">Begin exam</button></div>
+  </div>`;
+}
+
+function renderItemReview() {
+  const ids = session.ids;
+  const marked = ids.filter(id => session.flags[id]);
+  const open = ids.filter(id => itemStatus(id) !== 'Complete');
+  const rows = ids.map((id, i) => {
+    const st = itemStatus(id);
+    return `<tr class="q-row" data-act="goto" data-i="${i}"><td>Question ${i + 1}</td>
+      <td><span class="tc-status ${st.toLowerCase()}">${st}</span></td><td>${session.flags[id] ? '⚑ Marked' : ''}</td></tr>`;
+  }).join('');
+  const confirmBox = session.confirmEnd ? `<div class="tc-confirm" role="alertdialog" aria-label="End exam">
+      <p><b>End the exam?</b> ${open.length ? `${open.length} question${open.length > 1 ? 's are' : ' is'} not complete. ` : ''}${marked.length ? `${marked.length} marked for review. ` : ''}You can't change any answers after this.</p>
+      <div class="row"><button class="btn primary" data-act="end-exam">Yes, end the exam</button><button class="btn" data-act="cancel-end">No, return to review</button></div>
+    </div>` : '';
+  $app.innerHTML = `<div class="tc-panel">
+    <h2>Item review</h2>
+    <p class="muted">Select a question to return to it. Your answers are kept until you end the exam.</p>
+    <table class="bank tc-review"><thead><tr><th>Question</th><th>Status</th><th>Marked</th></tr></thead><tbody>${rows}</tbody></table>
+    ${confirmBox}
+    <div class="row" style="margin-top:16px">
+      <button class="btn" data-act="rev-marked" ${marked.length ? '' : 'disabled'}>Review marked (${marked.length})</button>
+      <button class="btn" data-act="rev-open" ${open.length ? '' : 'disabled'}>Review incomplete (${open.length})</button>
+      <span class="spacer"></span>
+      ${session.confirmEnd ? '' : '<button class="btn primary" data-act="ask-end">End exam</button>'}
+    </div>
+  </div>`;
+}
+
+// Domain and objective breakdown for any finished exam.
+function examBreakdown() {
+  const dom = {}, missed = new Set();
+  session.ids.forEach(id => {
+    const q = byId[id], s = session.attempts[id].score;
+    const d = dom[q.domain] || (dom[q.domain] = { sum: 0, n: 0 });
+    d.sum += s.p; d.n++;                         // average per question, same as the overall score
+    if (s.p < 1) missed.add(q.objective);
+  });
+  const bars = Object.keys(dom).sort().map(d => {
+    const p = dom[d].sum / dom[d].n;
+    return `<div class="dbar"><span>${d}.0 ${esc(DOMAINS[d])}</span><div class="track"><div class="fill ${grade(p)}" style="width:${p * 100}%"></div></div><b class="small">${fmtPct(p)}</b></div>`;
+  }).join('');
+  const objs = [...missed].sort((x, y) => x.localeCompare(y, undefined, { numeric: true }))
+    .map(o => `<button class="btn" data-act="obj" data-obj="${esc(o)}">Practise ${esc(o)}</button>`).join('');
+  return `<h3 style="margin-top:18px">Score by domain</h3><div class="domain-bars">${bars}</div>
+    ${objs ? `<h3 style="margin-top:16px">Objectives to review</h3><div class="row">${objs}</div>` : '<p class="muted">Every objective in this exam scored 100%.</p>'}`;
+}
+
 // ---------- rendering: question ----------
 function pills(q) {
   return `<span class="pill ${q.source}">${q.source === 'messer' ? 'Messer ' + esc(q.ref || '') : 'Original'}</span>
@@ -363,6 +472,26 @@ function renderQuestion() {
   const locked = isLocked();
   const fb = a.checked;
   const first = session.idx === 0, last = session.idx === session.ids.length - 1;
+
+  if (session.real && !session.submitted) {
+    // Test-centre screen: the question text and the simulation only. No title, tags, feedback or hints.
+    session.seen[q.id] = true;
+    $app.innerHTML = `
+    <div class="qwrap tc-q">
+      <div class="prompt">${q.prompt}</div>
+      ${q.exhibit ? `<div class="exhibit">${q.exhibitTitle ? `<div class="exhibit-title">${esc(q.exhibitTitle)}</div>` : ''}${q.exhibit}</div>` : ''}
+      ${q.image ? `<div class="exhibit"><img class="banner-img" src="${esc(q.image)}" alt="Exhibit"></div>` : ''}
+      <div id="qbody">${renderBody(q, a, false, false)}</div>
+      <div class="actions tc-bar">
+        <button class="btn" data-act="reset">Reset</button><span class="spacer"></span>
+        <button class="btn" data-act="prev" ${first ? 'disabled' : ''}>Previous</button>
+        <button class="btn" data-act="${last ? 'review' : 'next'}">Next</button>
+        <button class="btn primary" data-act="review">Item review</button>
+      </div>
+    </div>`;
+    if (q.type === 'cli') scrollTerm();
+    return;
+  }
 
   const nav = exam ? `<div class="exam-nav">${session.ids.map((id, i) =>
     `<button data-act="goto" data-i="${i}" class="${i === session.idx ? 'cur' : ''} ${session.attempts[id]?.dirty ? 'done' : ''} ${session.flags[id] ? 'flag' : ''}" title="PBQ ${i + 1}">${i + 1}</button>`).join('')}</div>` : '';
@@ -590,11 +719,22 @@ function renderResults() {
       <td><button class="btn" data-act="goto" data-i="${i}">Review</button></td></tr>`;
   }).join('');
   const p = session.ids.reduce((x, id) => x + session.attempts[id].score.p, 0) / session.ids.length;
-  $app.innerHTML = `<div class="card">
-    <div class="row"><div><div class="muted small">PBQ section score (partial credit)</div><div class="big-score score-chip ${grade(p)}">${fmtPct(p)}</div></div>
-    <span class="spacer"></span><button class="btn primary" data-act="exam">New exam sim</button><button class="btn" data-act="home">Home</button></div>
-    <p class="muted small">CompTIA doesn't publish PBQ weighting. Aim for 85%+ here before exam day; anything under 70% has been scheduled for review tomorrow.</p>
-    <table class="results-table"><thead><tr><th>#</th><th>PBQ</th><th>Score</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  let head;
+  if (session.real) {
+    const scaled = Math.round(100 + 800 * p), pass = scaled >= PASS_SCORE;
+    head = `<div class="row"><div><div class="muted small">Estimated scaled score</div>
+        <div class="big-score">${scaled}<span class="muted" style="font-size:18px;font-weight:400"> / 900</span></div>
+        <div class="tc-verdict ${pass ? 'pass' : 'fail'}">${pass ? 'Pass' : 'Below the passing score'} · passing score ${PASS_SCORE}</div></div>
+      <span class="spacer"></span><button class="btn primary" data-act="tc-setup">New test-centre exam</button><button class="btn" data-act="home">Home</button></div>
+      <p class="muted small">Raw PBQ score ${fmtPct(p)}, mapped straight onto CompTIA's 100–900 scale. CompTIA doesn't publish its real scaling or PBQ weighting, so treat this as a guide only. Select Review to see what you got wrong.</p>`;
+  } else {
+    head = `<div class="row"><div><div class="muted small">PBQ section score (partial credit)</div><div class="big-score score-chip ${grade(p)}">${fmtPct(p)}</div></div>
+      <span class="spacer"></span><button class="btn primary" data-act="exam">New exam sim</button><button class="btn" data-act="home">Home</button></div>
+      <p class="muted small">CompTIA doesn't publish PBQ weighting. Aim for 85%+ here before exam day; anything under 70% has been scheduled for review tomorrow.</p>`;
+  }
+  $app.innerHTML = `<div class="card ${session.real ? 'tc-panel tc-report' : ''}">${head}
+    <table class="results-table"><thead><tr><th>#</th><th>PBQ</th><th>Score</th><th></th></tr></thead><tbody>${rows}</tbody></table>
+    ${examBreakdown()}</div>`;
 }
 
 // ---------- drop logic ----------
@@ -638,7 +778,7 @@ function doDrop(tok, src, target, fromRect) {
 
 // ---------- motion (micro-interactions) ----------
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
-const calm = () => reduceMotion.matches;
+const calm = () => reduceMotion.matches || document.body.classList.contains('tc'); // the exam screen has no animation
 const EASE = 'cubic-bezier(.2,.8,.2,1)';
 let lastPointer = 'mouse';
 const buzz = p => { if (lastPointer === 'touch' && navigator.vibrate) try { navigator.vibrate(p); } catch { /* unsupported */ } };
@@ -680,7 +820,7 @@ function flip(before, placed, fromRect) {
 
 // While a token is picked up (drag or click-to-place), light up where it can go.
 function markTargets(tok) {
-  const c = cur(); if (!c) return;
+  const c = cur(); if (!c || document.body.classList.contains('tc')) return; // no hints on the exam screen
   const [pool] = splitTok(tok);
   $app.querySelectorAll('.drop[data-drop], .bucket[data-drop], .pool[data-drop]').forEach(el => {
     const k = el.dataset.drop;
@@ -791,6 +931,7 @@ document.addEventListener('keydown', e => {
 
 $app.addEventListener('input', e => {
   const t = e.target;
+  if (t.dataset.tc != null) { store.settings.tc = { ...tcOpts(), [t.dataset.tc]: +t.value }; save(); render(); return; }
   if (t.dataset.filter != null) {
     filters[t.dataset.filter] = t.value;
     store.settings.filters = filters; save();
@@ -843,6 +984,18 @@ function handleAct(act, el) {
       store.settings.theme = dark ? 'light' : 'dark'; save(); applyTheme(); break;
     }
     case 'exam': startExam(); break;
+    case 'tc-setup': session = null; route = 'tc-start'; render(); scrollTo(0, 0); break;
+    case 'tc-begin': startRealExam(); break;
+    case 'review': route = 'review'; session.confirmEnd = false; render(); scrollTo(0, 0); break;
+    case 'rev-marked': case 'rev-open': {
+      const i = session.ids.findIndex(id => act === 'rev-marked' ? session.flags[id] : itemStatus(id) !== 'Complete');
+      if (i >= 0) go(i, 0);
+      break;
+    }
+    case 'ask-end': session.confirmEnd = true; render(); $app.querySelector('.tc-confirm .btn')?.focus(); break;
+    case 'cancel-end': session.confirmEnd = false; render(); break;
+    case 'end-exam': submitExam(false, true); break;
+    case 'obj': startPractice(shuffle(BANK.filter(q => q.objective === el.dataset.obj).map(q => q.id))); break;
     case 'smart': startPractice(pickWeighted(Math.min(10, BANK.length), BANK)); break;
     case 'due': startPractice(dueList().map(q => q.id)); break;
     case 'open': startPractice(filteredBank().map(q => q.id), +el.dataset.i); break;

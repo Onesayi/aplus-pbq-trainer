@@ -15,7 +15,9 @@ There are no dependencies and no build step, and it works offline. Plain HTML, C
 | **6 interaction types** | Drag & drop matching (single or multi-field, image or diagram based), ordering, categorize into buckets, fill-in / dropdown, configuration simulators, and a command-line simulator |
 | **Config sims** | SOHO wireless router hardening, BIOS/UEFI setup, access point channel planning from Wi-Fi analyzer output, static printer IP |
 | **CLI labs** | Type `ipconfig`, `ping`, `nslookup` and `tracert` to diagnose APIPA and DNS faults, then answer the questions |
+| **Test-centre mode** | Looks and flows like exam day: a plain screen with no titles or hints, Mark for review, a Time remaining countdown, an Item review screen (Unseen / Incomplete / Complete), an end-exam confirmation, and an estimated 100–900 scaled score against the 675 pass mark. You choose 3–6 PBQs at 3–5 minutes each |
 | **Exam simulation** | 5 PBQs with a 20-minute timer, flag & skip, a question navigator, and results with per-question review |
+| **Results by domain** | Every exam ends with a score per domain and one-click practice for each objective you dropped points on |
 | **Spaced repetition** | Every question sits in a Leitner box (1 → 3 → 7 → 16 → 35 days). Anything scored below 70% is due again straight away |
 | **Fair scoring** | Every slot, field or position is worth one point. Options and slots are shuffled on each attempt, so you can't memorise positions |
 | **Accessible** | Mouse/touch drag, click-to-place, and keyboard (Tab + Enter). Light and dark themes, works on mobile |
