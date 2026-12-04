@@ -600,10 +600,11 @@ function renderResults() {
 // ---------- drop logic ----------
 function splitTok(tok) { const i = tok.indexOf('|'); return [tok.slice(0, i), tok.slice(i + 1)]; }
 
-function doDrop(tok, src, target) {
+function doDrop(tok, src, target, fromRect) {
   const c = cur(); if (!c || isLocked()) return;
   const { q, a } = c;
   const [pool, id] = splitTok(tok);
+  const before = tokRects();
   let changed = false;
 
   if (q.type === 'match') {
@@ -612,7 +613,7 @@ function doDrop(tok, src, target) {
     } else if (target.startsWith('s:')) {
       const [, si, di] = target.split(':');
       const d = q.slots[si].drops[di];
-      if (d.pool !== pool) { toast(`That box takes a "${q.pools[d.pool].label}" item.`); return; }
+      if (d.pool !== pool) { pulse(dropEl(target), 'shake'); buzz([12, 40, 12]); toast(`That box takes a "${q.pools[d.pool].label}" item.`); return; }
       if (src === target) return;
       const prev = a.ans[si][di];
       if (src.startsWith('s:')) { const [, ssi, sdi] = src.split(':'); a.ans[ssi][sdi] = prev; }
@@ -627,7 +628,76 @@ function doDrop(tok, src, target) {
     if (target.startsWith('b:')) { a.ans[id] = target.slice(2); changed = true; }
     else if (target.startsWith('pool:')) { delete a.ans[id]; changed = true; }
   }
-  if (changed) { a.dirty = true; renderBodyOnly(); }
+  if (!changed) return;
+  a.dirty = true; renderBodyOnly();
+  const tEl = dropEl(target);
+  const placed = tEl && [...tEl.querySelectorAll('.tok[data-tok]')].find(e => e.dataset.tok === tok);
+  flip(before, placed, fromRect);
+  buzz(8);
+}
+
+// ---------- motion (micro-interactions) ----------
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+const calm = () => reduceMotion.matches;
+const EASE = 'cubic-bezier(.2,.8,.2,1)';
+let lastPointer = 'mouse';
+const buzz = p => { if (lastPointer === 'touch' && navigator.vibrate) try { navigator.vibrate(p); } catch { /* unsupported */ } };
+const dropEl = key => [...$app.querySelectorAll('[data-drop]')].find(e => e.dataset.drop === key) || null;
+
+// Restart a one-shot CSS animation class on an element.
+function pulse(el, cls, delay = 0) {
+  if (!el || calm()) return;
+  el.classList.remove(cls); void el.offsetWidth;
+  if (delay) el.style.animationDelay = delay + 'ms';
+  el.classList.add(cls);
+  el.addEventListener('animationend', function done(ev) {
+    if (ev.target !== el || ev.animationName !== cls) return; // ignore the ::after badge and child animations
+    el.classList.remove(cls); el.style.animationDelay = ''; el.removeEventListener('animationend', done);
+  });
+}
+
+// FLIP: remember where each token was, then animate it from there to its new place after a re-render.
+function tokRects() {
+  const m = new Map(), dup = new Set();
+  $app.querySelectorAll('.tok[data-tok]').forEach(el => { const k = el.dataset.tok; if (m.has(k)) dup.add(k); else m.set(k, el.getBoundingClientRect()); });
+  dup.forEach(k => m.delete(k));
+  return m;
+}
+function flip(before, placed, fromRect) {
+  if (calm()) return;
+  const els = [...$app.querySelectorAll('.tok[data-tok]')];
+  const count = els.reduce((m, el) => m.set(el.dataset.tok, (m.get(el.dataset.tok) || 0) + 1), new Map());
+  els.forEach(el => {
+    const r0 = el === placed && fromRect ? fromRect : count.get(el.dataset.tok) === 1 ? before.get(el.dataset.tok) : null;
+    if (!r0) { if (el === placed) pulse(el, 'pop'); return; }
+    const r1 = el.getBoundingClientRect();
+    const dx = r0.left - r1.left, dy = r0.top - r1.top;
+    if (Math.abs(dx) < 1 && Math.abs(dy) < 1) { if (el === placed) pulse(el, 'pop'); return; }
+    const anim = el.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'none' }], { duration: el === placed ? 260 : 210, easing: EASE });
+    if (el === placed) anim.onfinish = () => pulse(el, 'pop');
+  });
+}
+
+// While a token is picked up (drag or click-to-place), light up where it can go.
+function markTargets(tok) {
+  const c = cur(); if (!c) return;
+  const [pool] = splitTok(tok);
+  $app.querySelectorAll('.drop[data-drop], .bucket[data-drop], .pool[data-drop]').forEach(el => {
+    const k = el.dataset.drop;
+    let ok = true;
+    if (c.q.type === 'match' && k.startsWith('s:')) { const [, si, di] = k.split(':'); ok = c.q.slots[si].drops[di].pool === pool; }
+    if (k.startsWith('pool:') && c.q.type === 'match') ok = k.slice(5) === pool;
+    el.classList.add(ok ? 'can-drop' : 'no-drop');
+  });
+}
+function clearTargets() { $app.querySelectorAll('.can-drop, .no-drop').forEach(el => el.classList.remove('can-drop', 'no-drop')); }
+
+// After "Check answer": banner rises, marks pop in one after another, wrong ones shake.
+function feedbackMotion() {
+  if (calm()) return;
+  pulse($app.querySelector('.result-banner'), 'rise');
+  [...$app.querySelectorAll('#qbody :is(.drop, .blank, .cfg-row, .cli-q, .order-item, .tok):is(.ok, .bad)')]
+    .forEach((el, i) => pulse(el, el.classList.contains('ok') ? 'pop-ok' : 'shake', Math.min(i * 55, 700)));
 }
 
 // ---------- pointer drag & drop ----------
@@ -636,6 +706,7 @@ let drag = null, suppressClick = false;
 $app.addEventListener('pointerdown', e => {
   if (e.button > 0) return;
   const t = e.target.closest('.tok[data-tok]');
+  lastPointer = e.pointerType || 'mouse';
   if (!t || isLocked()) return;
   drag = { el: t, x: e.clientX, y: e.clientY, started: false };
 });
@@ -651,6 +722,8 @@ window.addEventListener('pointermove', e => {
     Object.assign(drag, { started: true, ghost: g, ox: drag.x - r.left, oy: drag.y - r.top });
     drag.el.classList.add('dragging-src');
     clearSel();
+    document.body.classList.add('dragging');
+    markTargets(drag.el.dataset.tok);
   }
   e.preventDefault();
   drag.ghost.style.left = (e.clientX - drag.ox) + 'px';
@@ -662,17 +735,30 @@ window.addEventListener('pointermove', e => {
 function endDrag(e) {
   const d = drag; drag = null;
   if (!d || !d.started) return;
-  d.ghost.remove(); d.el.classList.remove('dragging-src'); d.over?.classList.remove('over');
+  d.over?.classList.remove('over'); clearTargets();
+  document.body.classList.remove('dragging');
   suppressClick = true; setTimeout(() => { suppressClick = false; }, 0);
-  if (!e) return;
-  const target = document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-drop]');
-  if (target) doDrop(d.el.dataset.tok, d.el.dataset.src, target.dataset.drop);
+  const target = e ? document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-drop]') : null;
+  const gr = d.ghost.getBoundingClientRect();
+  let finished = false;
+  const finish = () => { if (finished) return; finished = true; d.ghost.remove(); d.el.classList.remove('dragging-src'); };
+  if (!target) {
+    // Dropped on nothing: glide back to where it came from.
+    if (calm() || !d.el.isConnected) { finish(); return; }
+    const sr = d.el.getBoundingClientRect();
+    d.ghost.animate([{ transform: 'rotate(-1.5deg) scale(1.04)' }, { transform: `translate(${sr.left - gr.left}px, ${sr.top - gr.top}px)` }],
+      { duration: 200, easing: EASE, fill: 'forwards' }).onfinish = finish;
+    setTimeout(finish, 450); // never leave a ghost behind if animation frames are throttled
+    return;
+  }
+  finish();
+  doDrop(d.el.dataset.tok, d.el.dataset.src, target.dataset.drop, gr);
 }
 window.addEventListener('pointerup', e => endDrag(e));
 window.addEventListener('pointercancel', () => endDrag(null));
 
-function clearSel() { if (sel) sel.el.classList.remove('sel'); sel = null; }
-function setSel(el) { clearSel(); sel = { el, tok: el.dataset.tok, src: el.dataset.src }; el.classList.add('sel'); }
+function clearSel() { if (sel) { sel.el.classList.remove('sel'); clearTargets(); } sel = null; }
+function setSel(el) { clearSel(); sel = { el, tok: el.dataset.tok, src: el.dataset.src }; el.classList.add('sel'); markTargets(sel.tok); pulse(el, 'pop'); }
 
 // ---------- events ----------
 document.addEventListener('click', e => {
@@ -720,10 +806,29 @@ $app.addEventListener('input', e => {
   c.a.dirty = true;
 });
 
-function go(i) {
+function go(i, dir = Math.sign(i - session.idx)) {
   if (i < 0 || i >= session.ids.length) return;
   session.idx = i; route = 'q'; render(); scrollTo(0, 0);
+  if (dir) pulse($app.querySelector('.qwrap'), dir > 0 ? 'in-r' : 'in-l');
 }
+
+// Swipe left/right on a phone to move between questions (ignored on tokens, fields, terminal and wide exhibits).
+let swipe = null;
+$app.addEventListener('touchstart', e => {
+  swipe = null;
+  if (route !== 'q' || !session || e.touches.length !== 1) return;
+  if (e.target.closest('.tok, input, select, textarea, button, .terminal, .exhibit, .device-nav')) return;
+  const t = e.touches[0]; swipe = { x: t.clientX, y: t.clientY, at: Date.now() };
+}, { passive: true });
+$app.addEventListener('touchend', e => {
+  const s = swipe; swipe = null;
+  if (!s || route !== 'q' || !session) return;
+  const t = e.changedTouches[0], dx = t.clientX - s.x, dy = t.clientY - s.y;
+  if (Date.now() - s.at > 700 || Math.abs(dx) < 70 || Math.abs(dy) > Math.abs(dx) * 0.6) return;
+  const i = session.idx + (dx < 0 ? 1 : -1);
+  if (i < 0 || i >= session.ids.length) { pulse($app.querySelector('.qwrap'), 'shake'); return; }
+  go(i);
+}, { passive: true });
 
 function handleAct(act, el) {
   const c = cur();
@@ -751,7 +856,7 @@ function handleAct(act, el) {
     case 'check':
       c.a.score = score(c.q, c.a); c.a.checked = true;
       if (!c.a.recorded) { record(c.q, c.a.score.p); c.a.recorded = true; }
-      render(); break;
+      render(); feedbackMotion(); break;
     case 'reveal':
       if (!c.a.recorded) { record(c.q, 0); c.a.recorded = true; }
       revealAnswers(c.q, c.a); c.a.score = score(c.q, c.a); c.a.checked = true; c.a.revealed = true; render(); break;
@@ -761,7 +866,8 @@ function handleAct(act, el) {
       if (isLocked()) return;
       const i = +el.dataset.i, j = i + +el.dataset.d;
       if (j < 0 || j >= c.a.ans.length) return;
-      [c.a.ans[i], c.a.ans[j]] = [c.a.ans[j], c.a.ans[i]]; c.a.dirty = true; renderBodyOnly();
+      const before = tokRects();
+      [c.a.ans[i], c.a.ans[j]] = [c.a.ans[j], c.a.ans[i]]; c.a.dirty = true; renderBodyOnly(); flip(before);
       $app.querySelector(`[data-act="mv"][data-i="${j}"][data-d="${el.dataset.d}"]`)?.focus();
       break;
     }
