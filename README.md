@@ -39,9 +39,10 @@ I built it to prepare for my own A+ exam, and I use it to tutor students working
 
 | | |
 |---|---|
-| 🧩 **29 original PBQs** | All five 220-1201 domains, with extra weight on topics new to 1201: 6 GHz and channel planning, DHCP reservations, containers vs hypervisors, Mini LED, refresh rate and colour gamut, BIOS temperature monitoring, missing RAID arrays, stylus and MDM issues |
+| 🧩 **35 original PBQs** | All five 220-1201 domains, with extra weight on topics new to 1201: 6 GHz and channel planning, DHCP reservations, containers vs hypervisors, Mini LED, refresh rate and colour gamut, BIOS temperature monitoring, missing RAID arrays, stylus and MDM issues |
+| 🧠 **RAM & CPU set** | DIMM vs SO-DIMM, ECC and channel modes, DDR4 vs DDR5, a three-machine memory upgrade sim, CPU architecture with TPM and HSM, a step-by-step CPU upgrade, and diagnosing CPU, RAM and motherboard faults |
 | 💽 **7-question RAID set** | Build an array to requirements, choose levels, mixed-drive capacity, which failures destroy the array, replace a failed drive in order, and diagnose controller problems |
-| 🖥️ **Configuration sims** | A tabbed SOHO router admin page, a BIOS/UEFI setup utility, a RAID controller utility, an access point with Wi-Fi analyzer output, and a printer's IPv4 settings |
+| 🖥️ **Configuration sims** | A tabbed SOHO router admin page, a BIOS/UEFI setup utility, a RAID controller utility, a memory upgrade parts order, an access point with Wi-Fi analyzer output, and a printer's IPv4 settings |
 | ⌨️ **Command-line labs** | Type `ipconfig`, `ping`, `nslookup` and `tracert` into a simulated Windows prompt, read the output, then answer the diagnosis questions |
 | 🏛️ **Test-centre mode** | A plain exam-day screen with no titles or hints, Mark for review, Time remaining, Item review (Unseen / Incomplete / Complete), an end-exam confirmation and an estimated 100–900 scaled score against the 675 pass mark |
 | ⏱️ **Exam simulation** | 5 PBQs, a 20-minute timer, flag and skip, a question navigator, and results with per-question review |
@@ -58,7 +59,7 @@ I built it to prepare for my own A+ exam, and I use it to tutor students working
 | Type | What you do | Example |
 |---|---|---|
 | **Drag & drop matching** | Drag answers into slots. Some use several answer pools per slot or a labelled diagram, and some let you reuse a token | *Choose the RAID level*, *Build the SOHO network diagram* |
-| **Ordering** | Put the steps of a process in order | *Laser printing process*, *Troubleshooting methodology* |
+| **Ordering** | Put the steps of a process in order | *Laser printing process*, *Upgrade a CPU* |
 | **Categorize** | Sort items into buckets | *Hypervisors vs containers*, *Which failures destroy the array?* |
 | **Fill-in / dropdown** | Type a value or pick from a list | *Port number drill*, *RAID capacity with mixed drives* |
 | **Configuration sim** | Work through a device's settings pages to meet every requirement | *Secure a SOHO wireless router*, *Configure BIOS/UEFI* |
@@ -132,6 +133,14 @@ You choose 3–6 PBQs at 3–5 minutes each (default: 5 PBQs × 4 minutes). Comp
     <td align="center"><sub><b>Ordering.</b> Each position is marked, so 4/7 still earns points.</sub></td>
   </tr>
   <tr>
+    <td><img src="docs/screenshots/ram-config.png" alt="Memory upgrade sim: the slot choice is marked wrong with the correct slots and reason shown"></td>
+    <td><img src="docs/screenshots/cpu-match-dark.png" alt="Matching CPU architecture terms such as x64, ARM and multithreading"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub><b>RAM upgrade sim.</b> Both modules on channel A runs single-channel, so the manual's slots win.</sub></td>
+    <td align="center"><sub><b>CPU architecture.</b> x64, ARM, multithreading, virtualization, TPM and HSM.</sub></td>
+  </tr>
+  <tr>
     <td><img src="docs/screenshots/categorize-dark.png" alt="Categorize RAID failure scenarios into Data lost and Array survives"></td>
     <td><img src="docs/screenshots/mobile.png" alt="The trainer on two phones: home page and a categorize question"></td>
   </tr>
@@ -143,22 +152,22 @@ You choose 3–6 PBQs at 3–5 minutes each (default: 5 PBQs × 4 minutes). Comp
 
 ## 📚 Question bank
 
-29 original questions, mapped to the official 220-1201 objectives.
+35 original questions, mapped to the official 220-1201 objectives.
 
 | Domain | Exam weight | PBQs | Questions |
 |---|:---:|:---:|---|
 | **1.0 Mobile Devices** | 13% | 1 | Mobile connectivity & management |
 | **2.0 Networking** | 23% | 7 | Port number drill · Classify IPv4 addresses · Assign a static IP to a printer · Secure a SOHO wireless router · Wireless channel selection · Wi-Fi frequency bands · Build the SOHO network diagram |
-| **3.0 Hardware** | 25% | 11 | Display technologies & specs · Copper vs coax vs fiber · RAID minimums & usable capacity · Build a RAID array to requirements · Choose the RAID level · RAID capacity with mixed drives · Which failures destroy the array? · Power & motherboard connectors · Configure BIOS/UEFI for a new workstation · Laser printing process · Printer maintenance by type |
+| **3.0 Hardware** | 25% | 16 | Display technologies & specs · Copper vs coax vs fiber · RAM characteristics · DDR4 vs DDR5 · Plan three memory upgrades · RAID minimums & usable capacity · Build a RAID array to requirements · Choose the RAID level · RAID capacity with mixed drives · Which failures destroy the array? · Power & motherboard connectors · CPU architecture & security chips · Upgrade a CPU · Configure BIOS/UEFI for a new workstation · Laser printing process · Printer maintenance by type |
 | **4.0 Virtualization & Cloud** | 11% | 2 | Hypervisors vs containers · Cloud models & characteristics |
-| **5.0 HW & Network Troubleshooting** | 28% | 8 | Troubleshooting methodology · Storage & RAID troubleshooting · Replace a failed RAID 5 drive · Diagnose the RAID problem · Mobile device troubleshooting · Network symptoms to causes · CLI: No network access after a desk move · CLI: Websites won't load |
+| **5.0 HW & Network Troubleshooting** | 28% | 9 | Troubleshooting methodology · Diagnose CPU, RAM and motherboard problems · Storage & RAID troubleshooting · Replace a failed RAID 5 drive · Diagnose the RAID problem · Mobile device troubleshooting · Network symptoms to causes · CLI: No network access after a desk move · CLI: Websites won't load |
 
 | Type | Count |
 |---|:---:|
-| Drag & drop matching | 10 |
-| Categorize | 6 |
-| Configuration sim | 5 |
-| Ordering | 3 |
+| Drag & drop matching | 13 |
+| Categorize | 7 |
+| Configuration sim | 6 |
+| Ordering | 4 |
 | Fill-in / dropdown | 3 |
 | Command line | 2 |
 
@@ -210,7 +219,7 @@ python -m http.server 8000   # then open http://localhost:8000
 ```mermaid
 flowchart TB
     subgraph Data["data/*.js"]
-        Q[original-core1.js<br/>29 PBQs] --> BANK[(window.PBQ_BANK)]
+        Q[original-core1.js<br/>35 PBQs] --> BANK[(window.PBQ_BANK)]
         OPT[optional extra packs] -.-> BANK
     end
     BANK --> N[normalize<br/>defaults, shuffles, ids]
@@ -265,7 +274,7 @@ Have an idea for a PBQ? [Open a question request](../../issues/new?template=ques
 
 | Area | Where it shows |
 |---|---|
-| **CompTIA A+ content** | 29 scenario questions across all five Core 1 domains, written against the 220-1201 objectives, each with a reason for every answer |
+| **CompTIA A+ content** | 35 scenario questions across all five Core 1 domains, written against the 220-1201 objectives, each with a reason for every answer |
 | **Instructional design** | Retrieval practice, spacing and interleaving (Dunlosky et al., 2013), partial credit, and feedback that explains *why* |
 | **Front-end engineering** | A dependency-free SPA: state, rendering, pointer-event drag and drop, a command-line emulator, timers, import/export |
 | **UX and accessibility** | Keyboard and touch support, light/dark themes, reduced-motion support, a separate exam-day mode |
@@ -276,6 +285,7 @@ Have an idea for a PBQ? [Open a question request](../../issues/new?template=ques
 - [x] Six PBQ formats, including config sims and a CLI emulator
 - [x] Partial credit, spaced repetition and smart practice
 - [x] RAID scenario set
+- [x] RAM and CPU set
 - [x] Micro-interactions
 - [x] Test-centre mode with an estimated scaled score
 - [x] Results by domain with one-click practice

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+New: **RAM and CPU questions.** Six original PBQs, bringing the bank to 35.
+
+- *RAM characteristics* (3.3, drag & drop): DIMM, SO-DIMM, ECC, dual- and quad-channel, virtual memory.
+- *DDR4 vs DDR5* (3.3, categorize): pins, voltage, subchannels, the on-module PMIC and starting speeds.
+- *Plan three memory upgrades* (3.3, config sim): a dual-channel workstation build that follows the motherboard manual, a matching laptop SO-DIMM, and registered ECC for a server.
+- *CPU architecture & security chips* (3.5, drag & drop): x64, x86, ARM, multicore, multithreading, virtualization support, TPM and HSM.
+- *Upgrade a CPU* (3.5, ordering): firmware first, ESD, socket alignment, thermal paste and cooler mounting.
+- *Diagnose CPU, RAM and motherboard problems* (5.1, drag & drop): POST beeps, memory errors, overheating, CPU fan errors, CMOS battery, swollen capacitors and the 32-bit 4 GB limit.
+
 New: **A detailed project page.**
 
 - README rebuilt with a banner, demo GIF, screenshot gallery, question-bank tables, a scoring flowchart and an architecture diagram.

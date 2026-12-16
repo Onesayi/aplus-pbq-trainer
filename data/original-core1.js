@@ -348,6 +348,117 @@ window.PBQ_BANK.push(
 },
 
 {
+  id: 'orig-ram-match', source: 'original', domain: 3, objective: '3.3', type: 'match',
+  title: 'RAM characteristics',
+  prompt: 'Match each description to the RAM term. <i>Not all terms will be used.</i>',
+  poolLabel: 'RAM terms',
+  tokens: ['DIMM', 'SO-DIMM', 'ECC', 'Single-channel', 'Dual-channel', 'Quad-channel', 'Virtual memory', 'Non-ECC'],
+  slots: [
+    { label: 'Full-size module used in desktop PCs and servers', answer: 'DIMM' },
+    { label: 'Smaller module used in laptops and mini PCs', answer: 'SO-DIMM', why: 'Small Outline DIMM: roughly half the length of a desktop DIMM.' },
+    { label: 'Detects and corrects single-bit memory errors; required by most servers', answer: 'ECC', why: 'Error-Correcting Code memory stores extra check bits with the data.' },
+    { label: 'One module on each of the board’s two channels, doubling the memory bandwidth', answer: 'Dual-channel', why: 'Use matched modules in the slots the motherboard manual lists.' },
+    { label: 'Four matched modules on a workstation or server board for the most bandwidth', answer: 'Quad-channel' },
+    { label: 'Part of the drive that Windows uses as overflow when physical RAM is full', answer: 'Virtual memory', why: 'The page file (pagefile.sys). It is far slower than RAM, so heavy paging means the PC needs more memory.' }
+  ],
+  explain: 'Unused: single-channel (one module, or every module on the same channel) and non-ECC (ordinary desktop memory). Virtual memory is no substitute for RAM: a PC that pages constantly needs more physical memory.'
+},
+
+{
+  id: 'orig-ram-ddr', source: 'original', domain: 3, objective: '3.3', type: 'categorize',
+  title: 'DDR4 vs DDR5',
+  prompt: 'Sort each characteristic: is it true of DDR4, DDR5, or both?',
+  buckets: ['DDR4', 'DDR5', 'Both'],
+  items: [
+    { label: 'Desktop DIMM has 288 pins', bucket: 'Both', why: 'Same pin count, but the key notch is in a different place.' },
+    { label: 'A key notch stops it fitting the other generation’s slot', bucket: 'Both' },
+    { label: 'Standard voltage of 1.2 V', bucket: 'DDR4' },
+    { label: 'Standard voltage of 1.1 V', bucket: 'DDR5' },
+    { label: 'Laptop SO-DIMM has 260 pins', bucket: 'DDR4' },
+    { label: 'Laptop SO-DIMM has 262 pins', bucket: 'DDR5' },
+    { label: 'Each module has two independent 32-bit subchannels', bucket: 'DDR5' },
+    { label: 'Power management chip (PMIC) on the module itself', bucket: 'DDR5', why: 'DDR4 gets its voltage regulated by the motherboard.' },
+    { label: 'Standard speeds start at 4800 MT/s', bucket: 'DDR5', why: 'DDR4’s standard speeds run from 1600 to 3200 MT/s.' }
+  ],
+  explain: 'Generations are never interchangeable: the notch makes a DDR4 module physically impossible to fit in a DDR5 slot. DDR5’s on-die error correction is <b>not</b> the same as ECC memory; servers still need ECC modules.'
+},
+
+{
+  id: 'orig-ram-slots', source: 'original', domain: 3, objective: '3.3', type: 'config',
+  title: 'Plan three memory upgrades',
+  prompt: `Order the right memory for each machine and say how it will run. Use the specifications in the exhibit.
+  <ol>
+    <li><b>Design workstation:</b> 32 GB in <b>dual-channel</b>, following the motherboard manual.</li>
+    <li><b>Accounting laptop:</b> double the RAM and keep it running in dual-channel.</li>
+    <li><b>File server:</b> add 64 GB of the type its specification requires.</li>
+  </ol>`,
+  exhibitTitle: 'Specifications',
+  exhibit: `<table><tr><th>Machine</th><th>Memory specification</th><th>Installed now</th></tr>
+    <tr><td>Design workstation</td><td>4 × DDR5 DIMM slots (DIMM_A1, A2, B1, B2), non-ECC unbuffered. Manual: <i>“For two modules, use DIMM_A2 and DIMM_B2.”</i></td><td>Empty (new build)</td></tr>
+    <tr><td>Accounting laptop</td><td>2 × DDR5-4800 SO-DIMM slots</td><td>1 × 8 GB DDR5-4800 SO-DIMM</td></tr>
+    <tr><td>File server</td><td>16 × DDR5 slots, <b>registered ECC only</b></td><td>4 × 16 GB DDR5 ECC RDIMM</td></tr></table>`,
+  device: 'Parts order · Memory upgrades',
+  sections: [
+    { title: 'Design workstation', fields: [
+      { id: 'ws_kit', label: 'Memory kit', kind: 'select', options: ['1 × 32 GB DDR5-5600 DIMM', '2 × 16 GB DDR5-5600 DIMM', '2 × 16 GB DDR4-3200 DIMM', '2 × 16 GB DDR5-5600 SO-DIMM'], answer: '2 × 16 GB DDR5-5600 DIMM',
+        why: 'Dual-channel needs two modules. DDR4 won’t fit a DDR5 slot, and SO-DIMMs are laptop modules.' },
+      { id: 'ws_slots', label: 'Slots to use', kind: 'select', options: ['DIMM_A1 and DIMM_A2', 'DIMM_A2 and DIMM_B2', 'DIMM_B1 and DIMM_B2'], answer: 'DIMM_A2 and DIMM_B2',
+        why: 'One module on each channel, in the slots the manual names. A1 + A2 puts both on channel A, which runs single-channel.' },
+      { id: 'ws_mode', label: 'Resulting memory mode', kind: 'select', options: ['Single-channel', 'Dual-channel', 'Quad-channel'], answer: 'Dual-channel' }
+    ]},
+    { title: 'Accounting laptop', fields: [
+      { id: 'lt_mod', label: 'Module to add', kind: 'select', options: ['8 GB DDR5-4800 SO-DIMM', '16 GB DDR5-4800 DIMM', '8 GB DDR4-3200 SO-DIMM', '8 GB DDR5-4800 ECC RDIMM'], answer: '8 GB DDR5-4800 SO-DIMM',
+        why: 'Match the installed module’s form factor, generation, speed and size so both channels run together.' },
+      { id: 'lt_total', label: 'Total RAM after the upgrade (GB)', kind: 'text', ph: 'GB', solution: '16',
+        check: v => parseFloat(String(v).replace(',', '.')) === 16, why: '8 GB installed + 8 GB added = 16 GB.' }
+    ]},
+    { title: 'File server', fields: [
+      { id: 'sv_type', label: 'Module type', kind: 'select', options: ['Non-ECC unbuffered DIMM', 'ECC registered DIMM (RDIMM)', 'SO-DIMM', 'Any DDR5 module of the same speed'], answer: 'ECC registered DIMM (RDIMM)',
+        why: 'The specification says registered ECC only. Mixing in unbuffered modules stops the server from booting.' },
+      { id: 'sv_qty', label: 'Number of 16 GB modules to order', kind: 'select', options: ['2', '4', '8'], answer: '4', why: '64 GB ÷ 16 GB = 4 modules.' }
+    ]}
+  ],
+  explain: 'For any RAM upgrade check four things: form factor (DIMM or SO-DIMM), generation (DDR4 or DDR5), ECC or not, and which slots the manual says to fill. Matching modules give the best chance of running in dual-channel.'
+},
+
+{
+  id: 'orig-cpu-features', source: 'original', domain: 3, objective: '3.5', type: 'match',
+  title: 'CPU architecture & security chips',
+  prompt: 'Match each description to the correct term. <i>Not all terms will be used.</i>',
+  poolLabel: 'Terms',
+  tokens: ['x64', 'x86', 'ARM', 'Single-core', 'Multicore', 'Multithreading', 'Virtualization support', 'TPM', 'HSM'],
+  slots: [
+    { label: '64-bit instruction set used by most desktop Intel and AMD CPUs', answer: 'x64' },
+    { label: '32-bit instruction set; an OS built for it can use at most 4 GB of RAM', answer: 'x86' },
+    { label: 'Power-efficient design used in phones, tablets and many newer laptops', answer: 'ARM', why: 'Apps must be built for ARM or run through emulation.' },
+    { label: 'Several processors on one chip, so separate tasks run at the same time', answer: 'Multicore' },
+    { label: 'Task Manager shows 16 logical processors on an 8-core CPU', answer: 'Multithreading', why: 'Each core runs two threads (Intel Hyper-Threading, AMD SMT).' },
+    { label: 'Must be enabled in UEFI (Intel VT-x or AMD-V) before Hyper-V will start a VM', answer: 'Virtualization support' },
+    { label: 'Chip on the motherboard that stores BitLocker keys and checks the boot process', answer: 'TPM', why: 'Trusted Platform Module. Windows 11 requires TPM 2.0.' },
+    { label: 'Separate device or card that creates and protects encryption keys for many servers', answer: 'HSM', why: 'Hardware Security Module.' }
+  ],
+  explain: 'Unused: single-core. TPM is built into one computer; an HSM serves keys to many systems. A 32-bit (x86) OS is why some PCs show only about 4 GB usable, however much RAM is installed.'
+},
+
+{
+  id: 'orig-cpu-install', source: 'original', domain: 3, objective: '3.5', type: 'order',
+  title: 'Upgrade a CPU',
+  prompt: 'A user’s desktop is getting a faster CPU that uses the same socket. Put the steps in order.',
+  items: [
+    { label: 'Check the motherboard’s CPU support list and update the UEFI while the old CPU still works', why: 'Older firmware may not recognise a newer CPU, and you need a working CPU to flash it.' },
+    { label: 'Shut down, unplug, hold the power button for a few seconds, and put on an ESD strap' },
+    { label: 'Remove the cooler and clean the old thermal paste off its base with isopropyl alcohol' },
+    { label: 'Release the socket lever and lift the old CPU out by its edges' },
+    { label: 'Line up the triangle marker and lower the new CPU into the socket without pressing' , why: 'If it doesn’t drop in, the alignment is wrong. Force bends pins.' },
+    { label: 'Close the load plate and lock the retention lever' },
+    { label: 'Apply a pea-sized dot of fresh thermal paste to the centre of the CPU' },
+    { label: 'Fit the cooler, tightening its screws diagonally a little at a time, and connect its fan to CPU_FAN' },
+    { label: 'Power on, confirm UEFI detects the new CPU, and watch the temperatures under load' }
+  ],
+  explain: 'Firmware first, ESD protection always. Thermal paste fills tiny gaps between the CPU and cooler: too little causes overheating, and the old paste must never be reused.'
+},
+
+{
   id: 'orig-raid-calc', source: 'original', domain: 3, objective: '3.4', type: 'fill',
   title: 'RAID minimums & usable capacity',
   prompt: 'Enter numbers only. Capacities are in TB.',
@@ -539,6 +650,24 @@ window.PBQ_BANK.push(
     { label: 'Document findings, actions and outcomes' }
   ],
   explain: 'If a test disproves the theory, go back to step 2. Back up data and check policies before making changes.'
+},
+
+{
+  id: 'orig-cpu-ram-ts', source: 'original', domain: 5, objective: '5.1', type: 'match',
+  title: 'Diagnose CPU, RAM and motherboard problems',
+  prompt: 'Match each symptom to the most likely cause. <i>Not all causes will be used.</i>',
+  poolLabel: 'Likely causes',
+  tokens: ['RAM module not fully seated', 'Faulty RAM module', 'Dried-out thermal paste or a clogged heat sink', 'Cooler fan plugged into the wrong header', 'CMOS battery failing', 'Swollen capacitors', '32-bit operating system', 'Failing hard drive', 'Faulty graphics card'],
+  slots: [
+    { label: 'After a RAM upgrade the PC powers on with no display and beeps repeatedly at POST', answer: 'RAM module not fully seated', why: 'Reseat the modules until both clips lock. The board’s manual decodes the beep pattern.' },
+    { label: 'Random blue screens mention MEMORY_MANAGEMENT, and Windows Memory Diagnostic reports errors', answer: 'Faulty RAM module', why: 'Test one module at a time to find the bad one.' },
+    { label: 'The PC shuts down during games; the CPU hits 100 °C even though every fan spins', answer: 'Dried-out thermal paste or a clogged heat sink', why: 'Clean the heat sink and reapply thermal paste.' },
+    { label: '“CPU fan error” at every boot, although the CPU cooler’s fan is spinning', answer: 'Cooler fan plugged into the wrong header', why: 'It’s on a SYS_FAN header, so the board sees no fan on CPU_FAN.' },
+    { label: 'The date and time reset every time the PC is unplugged', answer: 'CMOS battery failing', why: 'Replace the coin cell (usually a CR2032).' },
+    { label: 'An older PC reboots at random, and the tops of some components near the CPU are bulging', answer: 'Swollen capacitors', why: 'Replace the motherboard.' },
+    { label: 'A PC with 16 GB installed shows only 3.9 GB usable in System settings', answer: '32-bit operating system', why: 'A 32-bit OS can address about 4 GB. Install 64-bit Windows.' }
+  ],
+  explain: 'Unused: failing hard drive and faulty graphics card. Beeps at POST point to RAM, CPU or motherboard; heat problems with spinning fans point to paste or dust; time resets point to the CMOS battery.'
 },
 
 {

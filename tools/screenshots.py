@@ -273,6 +273,27 @@ def shot_categorize(s):
     pg.screenshot(path=OUT / "categorize-dark.png")
 
 
+def shot_ram(s):
+    pg = s.page("light")
+    s.open_q(pg, "Plan three memory upgrades")
+    pg.evaluate("__solve(__byTitle('Plan three memory upgrades'))")
+    pg.select_option('[data-cfg="ws_slots"]', "DIMM_A1 and DIMM_A2")    # one realistic mistake
+    pg.click('[data-act="check"]')
+    pg.wait_for_timeout(1300)
+    pg.evaluate("document.querySelector('.result-banner').scrollIntoView(); scrollBy(0, -70)")
+    pg.wait_for_timeout(300)
+    pg.screenshot(path=OUT / "ram-config.png")
+
+
+def shot_cpu(s):
+    pg = s.page("dark")
+    s.open_q(pg, "CPU architecture & security chips")
+    pg.evaluate("__solve(__byTitle('CPU architecture & security chips'), 5)")
+    pg.mouse.move(5, 880)
+    pg.wait_for_timeout(900)
+    pg.screenshot(path=OUT / "cpu-match-dark.png")
+
+
 def shot_test_centre(s):
     pg = s.page("light")
     pg.click('[data-act="tc-setup"]')
@@ -374,7 +395,7 @@ def _bytes(b):
 SHOTS = {
     "banner": shot_banner, "home": shot_home, "drag": shot_drag, "feedback": shot_feedback,
     "config": shot_config, "raid": shot_raid_build, "cli": shot_cli, "order": shot_order,
-    "categorize": shot_categorize, "tc": shot_test_centre, "mobile": shot_mobile, "demo": shot_demo,
+    "categorize": shot_categorize, "ram": shot_ram, "cpu": shot_cpu, "tc": shot_test_centre, "mobile": shot_mobile, "demo": shot_demo,
 }
 
 
