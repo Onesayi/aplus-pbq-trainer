@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+New: **Full practice exam and multiple choice.**
+
+- *Full practice exam*: 5 PBQs first, then 80 multiple-choice questions in 90 minutes, on the test-centre screen. Multiple choice is drawn by the 220-1201 domain weights and favours new and missed questions. There are also half-length (3 + 40, 45 min) and sprint (2 + 20, 25 min) versions.
+- The score report shows an estimated scaled score (each PBQ counts as three multiple-choice questions), PBQ and multiple-choice section scores, time used, and per-domain bars. Review shows every answer with its reason.
+- 139 original multiple-choice questions across every objective (`data/mcq-core1.js`), including *Choose two* questions, which score only if every choice is right.
+- *Multiple-choice drill*: 25 questions at a time with instant feedback.
+- Optional local question packs can add to the pool and are picked by source on the exam setup screen.
+
 New: **RAM and CPU questions.** Six original PBQs, bringing the bank to 35.
 
 - *RAM characteristics* (3.3, drag & drop): DIMM, SO-DIMM, ECC, dual- and quad-channel, virtual memory.

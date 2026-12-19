@@ -9,3 +9,7 @@ Thumbs.db
 .DS_Store
 *.json.bak
 pbq-progress-*.json
+
+# Personal Professor Messer multiple-choice pack and its importer (never publish)
+data/messer-mcq-core1.js
+tools/import_messer_mcq.py

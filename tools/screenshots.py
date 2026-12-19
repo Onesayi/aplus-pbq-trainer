@@ -46,7 +46,7 @@ SOLVER_JS = r"""
   window.__byTitle = t => window.PBQ_BANK.find(q => q.title === t);
   window.__currentQ = () => {
     const shown = norm(document.querySelector('.prompt').textContent);
-    return window.PBQ_BANK.find(q => { const d = document.createElement('div'); d.innerHTML = q.prompt; return norm(d.textContent) === shown; });
+    return [...window.PBQ_BANK, ...(window.MCQ_BANK || [])].find(q => { const d = document.createElement('div'); d.innerHTML = q.prompt; return norm(d.textContent) === shown; });
   };
   // limit: how many parts to answer (the rest stay blank, so they score as wrong)
   window.__solve = (q, limit = 1e9) => {
@@ -88,6 +88,8 @@ SOLVER_JS = r"""
       });
       document.querySelector('[data-act="tab"][data-i="0"]')?.click();
     }
+    if (q.type === 'mcq' && take()) [].concat(q.answer).forEach(i => document.querySelector('[data-mcq="' + i + '"]').click());
+    if (q.type === 'mcq' && n > limit) { const wrong = q.options.findIndex((_, i) => ![].concat(q.answer).includes(i)); document.querySelector('[data-mcq="' + wrong + '"]').click(); }
     if (q.type === 'cli') document.querySelectorAll('[data-cliq]').forEach(el => {
       if (!take()) return;
       el.value = String(q.questions[+el.dataset.cliq].answer); fire(el);

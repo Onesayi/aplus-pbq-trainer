@@ -483,3 +483,22 @@ body.tc .prompt { font-size: 15.5px; background: var(--surface); border: 1px sol
   *, *::before, *::after { animation-duration: .01ms !important; animation-delay: 0ms !important; transition-duration: .01ms !important; }
   .tok.ghost { transform: none; }
 }
+
+/* ---------- multiple choice + full practice exam ---------- */
+.mcq { display: grid; gap: 8px; max-width: 860px; }
+.mcq-opt { display: flex; align-items: flex-start; gap: 12px; padding: 12px 14px; background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--radius); cursor: pointer; line-height: 1.45; transition: border-color .15s, background-color .15s; }
+.mcq-opt:hover { border-color: var(--token-border); }
+.mcq-opt.on { border-color: var(--focus); background: var(--token); }
+.mcq-opt input { margin: 3px 0 0; accent-color: var(--focus); flex: none; width: 16px; height: 16px; }
+.mcq-letter { font-weight: 700; color: var(--muted); min-width: 1.1em; }
+.mcq-opt.ok { border-color: var(--ok); background: var(--ok-soft); }
+.mcq-opt.bad { border-color: var(--bad); background: var(--bad-soft); }
+.mcq-missed { margin-left: auto; font-size: 12px; font-weight: 600; color: var(--ok); white-space: nowrap; }
+.locked .mcq-opt { cursor: default; }
+.full-sections { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 16px 0 6px; }
+.full-sections > div { border: 1px solid var(--border); background: var(--surface-2, var(--bg)); padding: 10px 12px; }
+.full-sections b { display: block; font-size: 22px; }
+.full-sections span { font-size: 13px; color: var(--muted); }
+body.tc .mcq-opt { border-radius: 2px; }
+@media (max-width: 640px) { .full-sections { grid-template-columns: 1fr; } }

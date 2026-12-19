@@ -5,7 +5,7 @@
 'use strict';
 
 const DOMAINS = { 1: 'Mobile Devices', 2: 'Networking', 3: 'Hardware', 4: 'Virtualization & Cloud', 5: 'HW & Network Troubleshooting' };
-const TYPES = { match: 'Drag & drop', order: 'Ordering', categorize: 'Categorize', fill: 'Fill-in / select', config: 'Config sim', cli: 'Command line' };
+const TYPES = { match: 'Drag & drop', order: 'Ordering', categorize: 'Categorize', fill: 'Fill-in / select', config: 'Config sim', cli: 'Command line', mcq: 'Multiple choice' };
 const STORE_KEY = 'pbq-trainer-core1-v1';
 const BOX_DAYS = [0, 1, 3, 7, 16, 35];   // Leitner box -> days until next review
 const DAY = 864e5;
@@ -66,7 +66,24 @@ function normalize(q) {
   return q;
 }
 const BANK = (window.PBQ_BANK || []).map(normalize);
-const byId = Object.fromEntries(BANK.map(q => [q.id, q]));
+// Multiple-choice questions (data/mcq-core1.js) are kept apart from the PBQ bank: they feed the full
+// practice exam and the multiple-choice drill, and don't count toward PBQ mastery on the home page.
+const plain = s => String(s ?? '').replace(/<[^>]+>/g, '');
+function normalizeMcq(q) {
+  q.answer = [].concat(q.answer);
+  q.multi = q.answer.length > 1;
+  const words = ['', 'one', 'two', 'three', 'four'][q.answer.length] || q.answer.length;
+  q.prompt = esc(q.q) + (q.multi ? ` <b>(Choose ${words}.)</b>` : '');
+  q.title = plain(q.q).length > 90 ? plain(q.q).slice(0, 87).replace(/\s+\S*$/, '') + '…' : plain(q.q);
+  q.explain = q.explain || esc(q.why || '');
+  return q;
+}
+const MCQS = (window.MCQ_BANK || []).map(normalizeMcq);
+const ALL = BANK.concat(MCQS);
+const byId = Object.fromEntries(ALL.map(q => [q.id, q]));
+const HAS_MESSER_MCQ = MCQS.some(q => q.source === 'messer');
+const fullSrc = () => store.settings.fullSrc || 'both';
+const srcOk = q => fullSrc() === 'both' || q.source === fullSrc();
 const HAS_MESSER = BANK.some(q => q.source === 'messer');   // optional local-only pack, not in the repo
 
 // ---------- attempts ----------
@@ -103,6 +120,9 @@ function newAttempt(q) {
       a.term = [q.banner || 'Microsoft Windows [Version 10.0.26100.2314]\n(c) Microsoft Corporation. All rights reserved.\n'];
       a.hist = []; a.histPos = 0;
       break;
+    case 'mcq':
+      a.ans = []; a.optOrder = shuffle(q.options.map((_, i) => i));
+      break;
   }
   return a;
 }
@@ -118,6 +138,7 @@ function fieldOk(f, v, all) {
   return [].concat(f.answer).some(x => n(x) === n(v));
 }
 const cliOk = (x, v) => v !== '' && String(x.answer) === String(v);
+const mcqOk = (q, a) => a.ans.length === q.answer.length && q.answer.every(i => a.ans.includes(i));
 
 function score(q, a) {
   const marks = [];
@@ -128,6 +149,7 @@ function score(q, a) {
     case 'fill': q.blanks.forEach((b, i) => marks.push(fillOk(b, a.ans[i]))); break;
     case 'config': eachField(q, f => marks.push(fieldOk(f, a.ans[f.id], a.ans))); break;
     case 'cli': q.questions.forEach((x, i) => marks.push(cliOk(x, a.ans[i]))); break;
+    case 'mcq': marks.push(mcqOk(q, a)); break;   // all-or-nothing, like the real exam
   }
   const earned = marks.filter(Boolean).length;
   return { earned, total: marks.length, p: marks.length ? earned / marks.length : 0 };
@@ -141,6 +163,7 @@ function revealAnswers(q, a) {
     case 'fill': q.blanks.forEach((b, i) => { a.ans[i] = b.show ?? [].concat(b.accept)[0]; }); break;
     case 'config': eachField(q, f => { a.ans[f.id] = f.solution ?? [].concat(f.answer)[0]; }); break;
     case 'cli': q.questions.forEach((x, i) => { a.ans[i] = String(x.answer); }); break;
+    case 'mcq': a.ans = q.answer.slice(); break;
   }
 }
 
@@ -203,6 +226,45 @@ function startRealExam() {
   session = { mode: 'exam', real: true, ids, idx: 0, attempts: {}, flags: {}, seen: {}, endsAt: Date.now() + ids.length * o.min * 60000, submitted: false };
   route = 'q'; render(); scrollTo(0, 0);
 }
+// Full practice exam: PBQs first, then multiple choice weighted by the published domain percentages.
+const DOMAIN_WEIGHT = { 1: 13, 2: 23, 3: 25, 4: 11, 5: 28 };   // 220-1201 exam objectives, % of the exam
+const FULL_FORMS = {
+  full: { label: 'Full length', pbq: 5, mcq: 80, min: 90 },
+  half: { label: 'Half length', pbq: 3, mcq: 40, min: 45 },
+  sprint: { label: 'Sprint', pbq: 2, mcq: 20, min: 25 }
+};
+const PBQ_WEIGHT = 3;                            // a PBQ counts as much as three multiple-choice questions in the estimate
+const fullForm = () => FULL_FORMS[store.settings.fullForm] || FULL_FORMS.full;
+function pickMcqs(n) {
+  // Largest-remainder split of n across the domains, then weighted picks (new/weak/due first) inside each.
+  const total = Object.values(DOMAIN_WEIGHT).reduce((x, y) => x + y, 0);
+  const raw = Object.entries(DOMAIN_WEIGHT).map(([d, w]) => ({ d, x: n * w / total }));
+  raw.forEach(r => { r.n = Math.floor(r.x); });
+  let left = n - raw.reduce((x, r) => x + r.n, 0);
+  raw.slice().sort((p, q) => (q.x - q.n) - (p.x - p.n)).forEach(r => { if (left > 0) { r.n++; left--; } });
+  let out = [];
+  const pool = MCQS.filter(srcOk);
+  raw.forEach(r => { out = out.concat(pickWeighted(r.n, pool.filter(q => String(q.domain) === r.d))); });
+  if (out.length < n) out = out.concat(pickWeighted(n - out.length, pool.filter(q => !out.includes(q.id))));
+  return shuffle(out);
+}
+function startFullExam() {
+  const f = fullForm();
+  const pbqs = BANK.filter(srcOk).length ? BANK.filter(srcOk) : BANK;
+  const ids = pickWeighted(Math.min(f.pbq, pbqs.length), pbqs).concat(pickMcqs(Math.min(f.mcq, MCQS.filter(srcOk).length)));
+  session = { mode: 'exam', real: true, full: true, form: f.label, ids, idx: 0, attempts: {}, flags: {}, seen: {}, endsAt: Date.now() + f.min * 60000, submitted: false };
+  route = 'q'; render(); scrollTo(0, 0);
+}
+// Weighted raw score for a finished exam (PBQs count PBQ_WEIGHT times in a full exam).
+function examScore() {
+  let sum = 0, w = 0;
+  session.ids.forEach(id => {
+    const q = byId[id], k = session.full && q.type !== 'mcq' ? PBQ_WEIGHT : 1;
+    sum += session.attempts[id].score.p * k; w += k;
+  });
+  return w ? sum / w : 0;
+}
+
 // Has every part of the PBQ been answered? Drives the Item review "Incomplete" status.
 function isComplete(q, a) {
   if (!a) return false;
@@ -212,6 +274,7 @@ function isComplete(q, a) {
     case 'fill': return q.blanks.every((b, i) => String(a.ans[i] ?? '').trim() !== '');
     case 'config': { let ok = true; eachField(q, f => { if (f.kind !== 'toggle' && String(a.ans[f.id] ?? '').trim() === '') ok = false; }); return ok; }
     case 'cli': return a.ans.every(v => v !== '');
+    case 'mcq': return a.ans.length === q.answer.length;
     default: return !!a.dirty;                   // ordering: complete once the candidate has arranged it
   }
 }
@@ -227,15 +290,14 @@ function submitExam(auto, confirmed = false) {
     const msg = blank ? `${blank} PBQ(s) are untouched. Submit anyway?` : 'Submit the exam and see your score?';
     if (!confirm(msg)) return;
   }
-  let sum = 0;
   session.ids.forEach(id => {
     const q = byId[id];
     const a = session.attempts[id] || (session.attempts[id] = newAttempt(q));
     a.score = score(q, a); a.checked = true; a.recorded = true;
-    record(q, a.score.p); sum += a.score.p;
+    record(q, a.score.p);
   });
-  session.submitted = true;
-  store.exams.push({ at: Date.now(), n: session.ids.length, p: sum / session.ids.length, ids: session.ids, real: !!session.real });
+  session.submitted = true; session.endedAt = Date.now();
+  store.exams.push({ at: Date.now(), n: session.ids.length, p: examScore(), ids: session.ids, real: !!session.real, full: !!session.full });
   store.exams = store.exams.slice(-30); save();
   route = 'results'; render(); scrollTo(0, 0);
   if (auto) toast("Time's up — exam submitted.");
@@ -245,12 +307,13 @@ function submitExam(auto, confirmed = false) {
 function render() {
   sel = null;
   const real = !!session?.real;
-  document.body.classList.toggle('tc', route === 'tc-start' || (real && (route === 'results' || !session.submitted)));
+  document.body.classList.toggle('tc', route === 'tc-start' || route === 'full-start' || (real && (route === 'results' || !session.submitted)));
   document.body.classList.toggle('home', route === 'home');
   if (route === 'home') renderHome();
   else if (route === 'q') renderQuestion();
   else if (route === 'results') renderResults();
   else if (route === 'tc-start') renderTcStart();
+  else if (route === 'full-start') renderFullStart();
   else if (route === 'review') renderItemReview();
   renderTopbar();
 }
@@ -393,9 +456,9 @@ function renderHome() {
     <div class="landing-copy">
       <span class="eyebrow"><span class="live"></span>CompTIA A+ 220-1201 · Core 1 · PBQ Trainer</span>
       <h1>Master the hands-on questions <span class="grad">before exam day</span></h1>
-      <p>${BANK.length} performance-based questions${HAS_MESSER ? ` (${BANK.filter(q => q.source === 'messer').length} from your Professor Messer practice exams, ${BANK.filter(q => q.source === 'original').length} original)` : ''}: drag and drop, ordering, router and BIOS configuration sims, and a working command prompt. Scored with partial credit, just like the real exam.</p>
+      <p>${BANK.length} performance-based questions${HAS_MESSER ? ` (${BANK.filter(q => q.source === 'messer').length} from your Professor Messer practice exams, ${BANK.filter(q => q.source === 'original').length} original)` : ''} and ${MCQS.length} multiple-choice questions${HAS_MESSER_MCQ ? ` (${MCQS.filter(q => q.source === 'messer').length} from Professor Messer)` : ''}: drag and drop, ordering, router and BIOS configuration sims, a working command prompt, and full-length timed practice exams. PBQs are scored with partial credit, just like the real exam.</p>
       <div class="row landing-cta">
-        <button class="btn primary" data-act="tc-setup">Start a test-centre exam</button>
+        <button class="btn primary" data-act="full-setup">Start a full practice exam</button>
         <button class="btn glass" data-act="smart">Smart practice</button>
       </div>
       <div class="landing-stats">
@@ -412,7 +475,9 @@ function renderHome() {
     <div class="card">
       <h3>Study modes</h3>
       <div class="modes">
-        <button class="mode primary" data-act="tc-setup"><h3>Test-centre mode</h3><p>Looks and flows like the real exam: no hints, mark for review, item review, scaled score.</p></button>
+        <button class="mode primary" data-act="full-setup"><h3>Full practice exam</h3><p>${FULL_FORMS.full.pbq} PBQs then ${FULL_FORMS.full.mcq} multiple choice in ${FULL_FORMS.full.min} minutes, weighted by exam domain. Scaled score.</p></button>
+        <button class="mode" data-act="mcq-drill" ${MCQS.length ? '' : 'disabled style="opacity:.5"'}><h3>Multiple-choice drill</h3><p>25 questions weighted to new and missed ones, with the reason after every answer.</p></button>
+        <button class="mode" data-act="tc-setup"><h3>PBQ test-centre mode</h3><p>Looks and flows like the real exam: no hints, mark for review, item review, scaled score.</p></button>
         <button class="mode" data-act="exam"><h3>Exam simulation</h3><p>${EXAM_SIZE} PBQs, ${EXAM_SIZE * EXAM_MIN_PER_Q}-min timer, flag &amp; skip, scored at the end with partial credit.</p></button>
         <button class="mode" data-act="smart"><h3>Smart practice</h3><p>10 PBQs weighted to new, weak and due items. Instant per-item feedback.</p></button>
         <button class="mode" data-act="due" ${due.length ? '' : 'disabled style="opacity:.5"'}><h3>Review due (${due.length})</h3><p>Spaced repetition: missed items come back sooner, mastered ones later.</p></button>
@@ -457,6 +522,28 @@ function renderHome() {
       <input type="file" id="import-file" accept="application/json" hidden>
     </div>
   </section>`;
+}
+
+// ---------- rendering: full practice exam ----------
+function renderFullStart() {
+  const cur = store.settings.fullForm || 'full';
+  const opts = Object.entries(FULL_FORMS).map(([k, f]) => `<option value="${k}" ${k === cur ? 'selected' : ''}>${f.label}: ${f.pbq} PBQs + ${f.mcq} multiple choice, ${f.min} min</option>`).join('');
+  const f = fullForm();
+  $app.innerHTML = `<div class="tc-panel">
+    <h2>A+ Core 1 (220-1201) full practice exam</h2>
+    <p>Built like the real exam: performance-based questions first, then multiple choice. You have <b>${f.min} minutes</b> for <b>${f.pbq + f.mcq} questions</b>. The real exam has up to 90 questions in 90 minutes, and you need <b>${PASS_SCORE}</b> on a 100–900 scale to pass.</p>
+    <ul class="tips">
+      <li><b>Budget your time.</b> If a PBQ is taking more than 4–5 minutes, tick <b>Mark for review</b>, move on, and come back after the multiple choice.</li>
+      <li>Some questions say <b>Choose two</b>. They count only if every choice is right.</li>
+      <li>Multiple-choice questions are drawn by domain weight: Mobile 13%, Networking 23%, Hardware 25%, Virtualization & Cloud 11%, Troubleshooting 28%.</li>
+      <li>There are no hints or marks until you end the exam. Then you can review every answer with an explanation.</li>
+    </ul>
+    <div class="tc-opts"><label>Exam length <select data-full="form">${opts}</select></label>
+      ${HAS_MESSER || HAS_MESSER_MCQ ? `<label>Questions from <select data-full="src">${[['both', 'Original + Professor Messer'], ['messer', 'Professor Messer only'], ['original', 'Original only']].map(([v, t]) => `<option value="${v}" ${fullSrc() === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>` : ''}</div>
+    ${HAS_MESSER_MCQ ? `<p class="muted small">Your local question pool: ${MCQS.filter(q => q.source === 'messer').length} Professor Messer and ${MCQS.filter(q => q.source === 'original').length} original multiple-choice questions, ${BANK.length} PBQs.</p>` : ''}
+    <div class="row" style="margin-top:18px"><button class="btn" data-act="home">Back</button><span class="spacer"></span>
+      <button class="btn primary" data-act="full-begin">Begin exam</button></div>
+  </div>`;
 }
 
 // ---------- rendering: test-centre mode ----------
@@ -595,7 +682,7 @@ function renderQuestion() {
   $app.innerHTML = `
   <div class="qwrap ${locked ? 'locked' : ''}">
     ${nav}
-    <div class="qhead"><h2>${esc(q.title)}</h2>${pills(q)}</div>
+    <div class="qhead"><h2>${q.type === 'mcq' ? 'Multiple choice' : esc(q.title)}</h2>${pills(q)}</div>
     <div class="prompt">${q.prompt}</div>
     ${q.exhibit ? `<div class="exhibit">${q.exhibitTitle ? `<div class="exhibit-title">${esc(q.exhibitTitle)}</div>` : ''}${q.exhibit}</div>` : ''}
     ${q.image ? `<div class="exhibit"><img class="banner-img" src="${esc(q.image)}" alt="Exhibit"></div>` : ''}
@@ -621,6 +708,7 @@ function renderBody(q, a, locked, fb) {
     case 'fill': return bodyFill(q, a, locked, fb);
     case 'config': return bodyConfig(q, a, locked, fb);
     case 'cli': return bodyCli(q, a, locked, fb);
+    case 'mcq': return bodyMcq(q, a, locked, fb);
   }
   return '';
 }
@@ -753,6 +841,17 @@ function bodyCli(q, a, locked, fb) {
       <div class="tbody" id="tbody" data-act="focus-term"><div id="tlines">${esc(a.term.join('\n'))}</div><div class="inrow"><span>${esc(host)}</span><input id="term-in" data-term spellcheck="false" autocomplete="off" aria-label="Command input"></div></div></div>${hints}</div>
     <div class="cli-qs">${qs}</div></div>`;
 }
+// multiple choice
+function bodyMcq(q, a, locked, fb) {
+  const opts = a.optOrder.map((i, k) => {
+    const on = a.ans.includes(i), right = q.answer.includes(i);
+    const st = fb ? (right ? 'ok' : on ? 'bad' : '') : '';
+    return `<label class="mcq-opt ${st} ${on ? 'on' : ''}"><input type="${q.multi ? 'checkbox' : 'radio'}" name="mcq-${esc(q.id)}" data-mcq="${i}" ${on ? 'checked' : ''} ${locked ? 'disabled' : ''}>
+      <span class="mcq-letter">${'ABCDEFGH'[k]}</span><span>${esc(q.options[i])}</span>${fb && right && !on ? '<span class="mcq-missed">correct answer</span>' : ''}</label>`;
+  }).join('');
+  return `<div class="mcq ${fb ? (mcqOk(q, a) ? 'is-ok' : 'is-bad') : ''}">${opts}</div>`;
+}
+
 function scrollTerm() { const b = document.getElementById('tbody'); if (b) b.scrollTop = b.scrollHeight; }
 
 function runCommand(q, a, raw) {
@@ -781,6 +880,7 @@ function runCommand(q, a, raw) {
 }
 
 // ---------- results ----------
+const fullFormMin = () => (Object.values(FULL_FORMS).find(f => f.label === session.form) || FULL_FORMS.full).min;
 function renderResults() {
   const rows = session.ids.map((id, i) => {
     const q = byId[id]; const a = session.attempts[id];
@@ -788,9 +888,25 @@ function renderResults() {
       <td><span class="score-chip ${grade(a.score.p)}">${a.score.earned}/${a.score.total} (${fmtPct(a.score.p)})</span></td>
       <td><button class="btn" data-act="goto" data-i="${i}">Review</button></td></tr>`;
   }).join('');
-  const p = session.ids.reduce((x, id) => x + session.attempts[id].score.p, 0) / session.ids.length;
+  const p = examScore();
   let head;
-  if (session.real) {
+  if (session.full) {
+    const scaled = Math.round(100 + 800 * p), pass = scaled >= PASS_SCORE;
+    const pb = session.ids.filter(id => byId[id].type !== 'mcq'), mc = session.ids.filter(id => byId[id].type === 'mcq');
+    const pbP = pb.length ? pb.reduce((x, id) => x + session.attempts[id].score.p, 0) / pb.length : 0;
+    const mcRight = mc.filter(id => session.attempts[id].score.p === 1).length;
+    const used = Math.round(((session.endedAt || Date.now()) - (session.endsAt - fullFormMin() * 60000)) / 60000);
+    head = `<div class="row"><div><div class="muted small">Estimated scaled score · ${esc(session.form)} practice exam</div>
+        <div class="big-score">${scaled}<span class="muted" style="font-size:18px;font-weight:400"> / 900</span></div>
+        <div class="tc-verdict ${pass ? 'pass' : 'fail'}">${pass ? 'Pass' : 'Below the passing score'} · passing score ${PASS_SCORE}</div></div>
+      <span class="spacer"></span><button class="btn primary" data-act="full-setup">New practice exam</button><button class="btn" data-act="home">Home</button></div>
+      <div class="full-sections">
+        <div><b>${fmtPct(pbP)}</b><span>Performance-based (${pb.length}, partial credit)</span></div>
+        <div><b>${mcRight}/${mc.length}</b><span>Multiple choice correct (${fmtPct(mc.length ? mcRight / mc.length : 0)})</span></div>
+        <div><b>${Math.min(used, fullFormMin())} min</b><span>Time used of ${fullFormMin()}</span></div>
+      </div>
+      <p class="muted small">Raw score ${fmtPct(p)}, with each PBQ counted as ${PBQ_WEIGHT} multiple-choice questions, mapped onto CompTIA's 100–900 scale. CompTIA doesn't publish its real scaling or weighting, so treat this as a guide: aim for 85%+ raw before booking. Select Review on any question to see the answer and why.</p>`;
+  } else if (session.real) {
     const scaled = Math.round(100 + 800 * p), pass = scaled >= PASS_SCORE;
     head = `<div class="row"><div><div class="muted small">Estimated scaled score</div>
         <div class="big-score">${scaled}<span class="muted" style="font-size:18px;font-weight:400"> / 900</span></div>
@@ -803,7 +919,7 @@ function renderResults() {
       <p class="muted small">CompTIA doesn't publish PBQ weighting. Aim for 85%+ here before exam day; anything under 70% has been scheduled for review tomorrow.</p>`;
   }
   $app.innerHTML = `<div class="card ${session.real ? 'tc-panel tc-report' : ''}">${head}
-    <table class="results-table"><thead><tr><th>#</th><th>PBQ</th><th>Score</th><th></th></tr></thead><tbody>${rows}</tbody></table>
+    <table class="results-table"><thead><tr><th>#</th><th>${session.full ? 'Question' : 'PBQ'}</th><th>Score</th><th></th></tr></thead><tbody>${rows}</tbody></table>
     ${examBreakdown()}</div>`;
 }
 
@@ -906,7 +1022,7 @@ function clearTargets() { $app.querySelectorAll('.can-drop, .no-drop').forEach(e
 function feedbackMotion() {
   if (calm()) return;
   pulse($app.querySelector('.result-banner'), 'rise');
-  [...$app.querySelectorAll('#qbody :is(.drop, .blank, .cfg-row, .cli-q, .order-item, .tok):is(.ok, .bad)')]
+  [...$app.querySelectorAll('#qbody :is(.drop, .blank, .cfg-row, .cli-q, .order-item, .tok, .mcq-opt):is(.ok, .bad)')]
     .forEach((el, i) => pulse(el, el.classList.contains('ok') ? 'pop-ok' : 'shake', Math.min(i * 55, 700)));
 }
 
@@ -1002,6 +1118,7 @@ document.addEventListener('keydown', e => {
 $app.addEventListener('input', e => {
   const t = e.target;
   if (t.dataset.tc != null) { store.settings.tc = { ...tcOpts(), [t.dataset.tc]: +t.value }; save(); render(); return; }
+  if (t.dataset.full != null) { store.settings[t.dataset.full === 'src' ? 'fullSrc' : 'fullForm'] = t.value; save(); render(); return; }
   if (t.dataset.filter != null) {
     filters[t.dataset.filter] = t.value;
     store.settings.filters = filters; save();
@@ -1013,6 +1130,12 @@ $app.addEventListener('input', e => {
   if (t.dataset.fill != null) c.a.ans[+t.dataset.fill] = t.value;
   else if (t.dataset.cfg != null) c.a.ans[t.dataset.cfg] = t.type === 'checkbox' ? t.checked : t.value;
   else if (t.dataset.cliq != null) c.a.ans[+t.dataset.cliq] = t.value;
+  else if (t.dataset.mcq != null) {
+    const i = +t.dataset.mcq;
+    if (c.q.multi) c.a.ans = t.checked ? [...new Set(c.a.ans.concat(i))] : c.a.ans.filter(x => x !== i);
+    else c.a.ans = [i];
+    $app.querySelectorAll('.mcq-opt').forEach(l => l.classList.toggle('on', l.querySelector('input').checked));
+  }
   else return;
   c.a.dirty = true;
 });
@@ -1056,6 +1179,9 @@ function handleAct(act, el) {
     case 'exam': startExam(); break;
     case 'tc-setup': session = null; route = 'tc-start'; render(); scrollTo(0, 0); break;
     case 'tc-begin': startRealExam(); break;
+    case 'full-setup': session = null; route = 'full-start'; render(); scrollTo(0, 0); break;
+    case 'full-begin': startFullExam(); break;
+    case 'mcq-drill': startPractice(pickWeighted(Math.min(25, MCQS.length), MCQS)); break;
     case 'review': route = 'review'; session.confirmEnd = false; render(); scrollTo(0, 0); break;
     case 'rev-marked': case 'rev-open': {
       const i = session.ids.findIndex(id => act === 'rev-marked' ? session.flags[id] : itemStatus(id) !== 'Complete');
@@ -1065,7 +1191,7 @@ function handleAct(act, el) {
     case 'ask-end': session.confirmEnd = true; render(); $app.querySelector('.tc-confirm .btn')?.focus(); break;
     case 'cancel-end': session.confirmEnd = false; render(); break;
     case 'end-exam': submitExam(false, true); break;
-    case 'obj': startPractice(shuffle(BANK.filter(q => q.objective === el.dataset.obj).map(q => q.id))); break;
+    case 'obj': startPractice(shuffle(ALL.filter(q => q.objective === el.dataset.obj).map(q => q.id))); break;
     case 'smart': startPractice(pickWeighted(Math.min(10, BANK.length), BANK)); break;
     case 'due': startPractice(dueList().map(q => q.id)); break;
     case 'open': startPractice(filteredBank().map(q => q.id), +el.dataset.i); break;

@@ -44,6 +44,8 @@ I built it to prepare for my own A+ exam, and I use it to tutor students working
 | 💽 **7-question RAID set** | Build an array to requirements, choose levels, mixed-drive capacity, which failures destroy the array, replace a failed drive in order, and diagnose controller problems |
 | 🖥️ **Configuration sims** | A tabbed SOHO router admin page, a BIOS/UEFI setup utility, a RAID controller utility, a memory upgrade parts order, an access point with Wi-Fi analyzer output, and a printer's IPv4 settings |
 | ⌨️ **Command-line labs** | Type `ipconfig`, `ping`, `nslookup` and `tracert` into a simulated Windows prompt, read the output, then answer the diagnosis questions |
+| 📝 **Full practice exam** | Built like the real thing: 5 PBQs first, then 80 multiple-choice questions in 90 minutes, drawn by the official domain weights (13 / 23 / 25 / 11 / 28%). Includes *Choose two* questions, Mark for review, Item review, and an estimated 100–900 scaled score with PBQ, multiple-choice and per-domain breakdowns. Half-length (45 min) and sprint (25 min) versions too |
+| ✔️ **139 original multiple-choice questions** | Every objective, with the reason behind each answer. A **multiple-choice drill** serves 25 at a time, weighted toward new and missed questions |
 | 🏛️ **Test-centre mode** | A plain exam-day screen with no titles or hints, Mark for review, Time remaining, Item review (Unseen / Incomplete / Complete), an end-exam confirmation and an estimated 100–900 scaled score against the 675 pass mark |
 | ⏱️ **Exam simulation** | 5 PBQs, a 20-minute timer, flag and skip, a question navigator, and results with per-question review |
 | 📊 **Results by domain** | Every exam ends with a score per domain and a one-click **Practise** button for each objective you dropped points on |
@@ -289,6 +291,7 @@ Have an idea for a PBQ? [Open a question request](../../issues/new?template=ques
 - [x] Micro-interactions
 - [x] Test-centre mode with an estimated scaled score
 - [x] Results by domain with one-click practice
+- [x] Full practice exam: PBQs plus multiple choice, 90 minutes
 - [ ] More Domain 1 (mobile) and Domain 4 (cloud) PBQs
 - [ ] Core 2 (220-1202): Windows settings, command line, security and operational procedures
 - [ ] Installable offline app (PWA)
